@@ -29,7 +29,7 @@ NAME = {"addss": "fadd", "addsd": "fadd", "addps": "fadd", "addpd": "fadd", "mul
         "divss": "fdiv", "divsd": "fdiv", "divps": "fdiv", "divpd": "fdiv", "andps": "and", "andpd": "and",
         "orps": "or", "orpd": "or", "xorps": "xor", "xorpd": "xor", "pxor": "xor", "pand": "and", "por": "or",
         "minss": "min", "maxss": "max", "minps": "min", "maxps": "max", "imul": "mul"}
-NOWRITE = {"cmp", "test", "comiss", "ucomiss", "comisd", "ucomisd", "bt", "prefetcht0", "prefetchnta", "nop"}
+NOWRITE = {"cmp", "test", "comiss", "ucomiss", "comisd", "ucomisd", "bt", "prefetcht0", "prefetcht1", "prefetcht2", "prefetchnta", "nop"}
 END = {"call", "ret", "jmp", "int3"}
 SUB = {}
 for _i, _n in enumerate("rax rcx rdx rbx rsp rbp rsi rdi".split()):

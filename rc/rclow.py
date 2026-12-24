@@ -2227,6 +2227,12 @@ class Lift(rcszo.Rules):
     def i_prefetcht0(self, x, k):
         self.hint(x, k, "_mm_prefetch", C(1, 4))
 
+    def i_prefetcht1(self, x, k):
+        self.hint(x, k, "_mm_prefetch", C(2, 4))
+
+    def i_prefetcht2(self, x, k):
+        self.hint(x, k, "_mm_prefetch", C(3, 4))
+
     def i_prefetchw(self, x, k):
         self.hint(x, k, "_m_prefetchw")
 
