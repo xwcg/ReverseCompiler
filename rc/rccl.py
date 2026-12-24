@@ -186,9 +186,12 @@ def compile_text(text, flags, patch=None, extra=None, inc=None, want_obj=False, 
         args = [str(d / "cl.exe"), "/nologo", "/c", "/W3"] + list(flags) + ["/I" + str(i) for i in (inc or INC)] + \
                ["/FAsc", "/Fa" + str(t / "c.asm"), "/Fo" + str(t / "c.obj"), str(t / "c.cpp")]
         try:
-            p = subprocess.run(args, env=env, cwd=str(t), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=timeout)
-            rc, out = p.returncode, p.stdout.decode("utf-8", "replace")
+            if os.name != "nt":
+                rc, out = msvc11.run(args[1:], cwd=str(t))
+            else:
+                p = subprocess.run(args, env=env, cwd=str(t), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=timeout)
+                rc, out = p.returncode, p.stdout.decode("utf-8", "replace")
         except subprocess.TimeoutExpired:
             return {"rc": -9, "out": "timeout", "listing": None, "funcs": {}}
         lst = (t / "c.asm").read_text(encoding="latin-1") if (t / "c.asm").exists() else None

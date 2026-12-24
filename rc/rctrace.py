@@ -17,6 +17,7 @@ handed to `leave` as `saved`.
 CLI:  rctrace.py count FILE.cpp NAME [NAME ...]     how often each function is entered (smoke test)
 """
 import ctypes
+import os
 import struct
 import subprocess
 import sys
@@ -37,30 +38,31 @@ STATUS_BREAKPOINT, STATUS_SINGLE_STEP = 0x80000003, 0x80000004
 STATUS_WX86_BREAKPOINT, STATUS_WX86_SINGLE_STEP = 0x4000001F, 0x4000001E
 WOW64_CONTEXT_ALL = 0x00010007      # i386 | control | integer | segments
 
-k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+if os.name == "nt":
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 
-def _proto(name, res, *args):
-    f = getattr(k32, name)
-    f.restype = res
-    f.argtypes = list(args)
-    return f
+    def _proto(name, res, *args):
+        f = getattr(k32, name)
+        f.restype = res
+        f.argtypes = list(args)
+        return f
 
 
-_H, _P, _SZ = wt.HANDLE, ctypes.c_void_p, ctypes.c_size_t
-WaitForDebugEvent = _proto("WaitForDebugEvent", wt.BOOL, _P, wt.DWORD)
-ContinueDebugEvent = _proto("ContinueDebugEvent", wt.BOOL, wt.DWORD, wt.DWORD, wt.DWORD)
-ReadProcessMemory = _proto("ReadProcessMemory", wt.BOOL, _H, _P, _P, _SZ, ctypes.POINTER(_SZ))
-WriteProcessMemory = _proto("WriteProcessMemory", wt.BOOL, _H, _P, _P, _SZ, ctypes.POINTER(_SZ))
-FlushInstructionCache = _proto("FlushInstructionCache", wt.BOOL, _H, _P, _SZ)
-Wow64GetThreadContext = _proto("Wow64GetThreadContext", wt.BOOL, _H, _P)
-Wow64SetThreadContext = _proto("Wow64SetThreadContext", wt.BOOL, _H, _P)
-Wow64GetThreadSelectorEntry = _proto("Wow64GetThreadSelectorEntry", wt.BOOL, _H, wt.DWORD, _P)
-GetFinalPathNameByHandleW = _proto("GetFinalPathNameByHandleW", wt.DWORD, _H, wt.LPWSTR, wt.DWORD, wt.DWORD)
-CloseHandle = _proto("CloseHandle", wt.BOOL, _H)
-TerminateProcess = _proto("TerminateProcess", wt.BOOL, _H, wt.UINT)
-SuspendThread = _proto("SuspendThread", wt.DWORD, _H)
-ResumeThread = _proto("ResumeThread", wt.DWORD, _H)
+    _H, _P, _SZ = wt.HANDLE, ctypes.c_void_p, ctypes.c_size_t
+    WaitForDebugEvent = _proto("WaitForDebugEvent", wt.BOOL, _P, wt.DWORD)
+    ContinueDebugEvent = _proto("ContinueDebugEvent", wt.BOOL, wt.DWORD, wt.DWORD, wt.DWORD)
+    ReadProcessMemory = _proto("ReadProcessMemory", wt.BOOL, _H, _P, _P, _SZ, ctypes.POINTER(_SZ))
+    WriteProcessMemory = _proto("WriteProcessMemory", wt.BOOL, _H, _P, _P, _SZ, ctypes.POINTER(_SZ))
+    FlushInstructionCache = _proto("FlushInstructionCache", wt.BOOL, _H, _P, _SZ)
+    Wow64GetThreadContext = _proto("Wow64GetThreadContext", wt.BOOL, _H, _P)
+    Wow64SetThreadContext = _proto("Wow64SetThreadContext", wt.BOOL, _H, _P)
+    Wow64GetThreadSelectorEntry = _proto("Wow64GetThreadSelectorEntry", wt.BOOL, _H, wt.DWORD, _P)
+    GetFinalPathNameByHandleW = _proto("GetFinalPathNameByHandleW", wt.DWORD, _H, wt.LPWSTR, wt.DWORD, wt.DWORD)
+    CloseHandle = _proto("CloseHandle", wt.BOOL, _H)
+    TerminateProcess = _proto("TerminateProcess", wt.BOOL, _H, wt.UINT)
+    SuspendThread = _proto("SuspendThread", wt.DWORD, _H)
+    ResumeThread = _proto("ResumeThread", wt.DWORD, _H)
 
 
 class Ctx:

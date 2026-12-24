@@ -154,6 +154,15 @@ def compile_file(text, flags, n=1):
         args = [str(d / "cl.exe"), "/nologo", "/c", "/w"] + [f for f in flags if f != "/w"] + \
                ["/I" + str(i) for i in rccl.INC] + ["/Fo" + str(t / "c.obj"), str(t / "c.cpp")]
         try:
+            if os.name != "nt":
+                sys.path.insert(0, str(ROOT / "local" / "f4check")) if str(ROOT / "local" / "f4check") not in sys.path else None
+                import msvc11
+                try:
+                    rc, out = msvc11.run(args[1:], cwd=str(t))
+                except SystemExit as e:
+                    return -1, str(e), None
+                o = t / "c.obj"
+                return rc, out, o.read_bytes() if o.exists() and not rc else None
             p = subprocess.run(args, env=env, cwd=str(t), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, timeout=15 + n // 2 + len(text) // 50000)
         except subprocess.TimeoutExpired:
