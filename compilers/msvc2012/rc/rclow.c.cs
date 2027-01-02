@@ -595,6 +595,23 @@ public static partial class rclow {
                         memcmps += 1;
                     }
         }
+        /// <summary>a signed shift by a constant compared with 0 that is still a shift: the source compared it as a number without sign, `(u8)(p - q &gt;&gt; 1) &gt; 0`.  In the second OptFuncExpr 100a74b0 Factoring 100ae870
+        /// (FactConst 100af4d0) makes `x &gt;&gt; c != 0` into `(x &amp; -1 &lt;&lt; c) != 0` (`test x, -2`); under `==` and `!=` a change of the sign is gone by then, under an unsigned `&gt;` or `&lt;=` it stands between the
+        /// compare and the shift, and the operand of the compare is no shift.  So `sar; je` never comes from `==` or `!=` when nobody else reads the value (rc_passes 102.43; RC_SARZ=0)</summary>
+        // probes: one source per pair of signs, relation, width and count, rc_passes 102.43
+        public void shiftzero() {
+            if (!SARZ || opts.Get("sarz") == "0") return;
+            static bool sar(N? e) => e is { op: "b", T: { c: 1 } } && e.i == SHR && e.a[1]!.op == "c";
+            foreach (var s in sts())
+                foreach (var n in s.nodes()) {
+                    if (n.op != "cmp" || n.i is not (1 or 2) || n.T.c == 5 || n.a[1] is not { op: "c" } z || (Int)z.x != 0) continue;
+                    var v = n.a[0]!;
+                    while (v.op == "cv" && v.a[0]!.T.c != 5 && v.a[0]!.T.n == v.T.n) v = v.a[0]!;
+                    if (v.T.n != n.T.n || !sar(v) && !(v.op == "r" && v.isi && dfnof(v.i) is { Count: 1 } D && useof(v.i).Count == 1 && D[0].Item3 is { kind: "def" } d && sar(d.e) && d.e!.T.n == n.T.n)) continue;
+                    n.set(new N("cmp", [n.a[0], new N("c", null, (2, n.T.n), 0)], (2, n.T.n), n.i == 2 ? 4 : 5));
+                }
+        }
+        static readonly bool SARZ = env("RC_SARZ") != "0";
         /// <summary>is the address of the own object at o taken somewhere?</summary>
         // rclow.py:4411
         public bool seen(long o) => any(sts(), s => any(s.nodes(), n => n.op == "sa" && n.i == o));
