@@ -230,6 +230,7 @@ public static partial class rcobj {
             if (env("RCOBJ_byval") == "1") tree = valued(tree);                      // off: written on 29 December, not measured yet
             unused();
             if (rcdtor.on("still") && !STILL_OFF) { ghosts = false; haunt(tree); }
+            if (rcdtor.on("argwall")) argwall(tree, string.Join("\n", B));
             sig = null;
             used = new();
             (@void, quiet) = (false, false);
@@ -288,6 +289,25 @@ public static partial class rcobj {
         /// <summary>the second try, without the rule</summary>
         [ThreadStatic] internal static bool STILL_OFF;
 
+        static readonly Rx ADDRVAR = re.compile(@"^(v\d+) = \(s8\)\w+ [+-] \d+i64;$");
+        /// <summary>an address calculated in front of the call that reads it once, and another address as an argument further right (`q = a + 24; f(q, b + 48)`, kept apart by rclow `sooner`).
+        /// GoptSingleUseCopyProp 1010c770 puts q back into the call, where it is calculated last, unless a mark of kind 0x14 stands further down in the same block (1010caf9, 1010d0a1).  The end of an exception
+        /// state is such a mark and stands in the text already.  Where none follows, the mark was one that leaves nothing in the bytes: an assertion (tuple 0x58d, taken out by GoptRemoveAssumes 10155fc0), as in
+        /// rc_passes 67.  tail: does a state end behind the list?  Option RCOBJ_argwall</summary>
+        // probes: one source per branch, rc_passes 102.39
+        static void argwall(Lst<Nd> L, string tx, bool tail = false) {
+            for (int i = 0; i < L.Count; i++) {
+                var n = L[i];
+                if (n is Region r) { argwall(r.L, tx, true); continue; }
+                if (n.block) { argwall(n.b!, tx); if (n.e is not null) argwall(n.e, tx); continue; }
+                if (!n.line || i + 1 >= L.Count || ADDRVAR.match(n.h) is not { } m || L[i + 1] is Region || !L[i + 1].line) continue;
+                string v = m.g(1);
+                if (re.findall($@"\b{v}\b", tx).Count != 2 || re.search($@"[(,] ?{v}, .*\(s8\)\w+ [+-] \d+i64[,)]", L[i + 1].h) is null) continue;
+                int k = i + 2; while (k < L.Count && L[k] is not Region && L[k].line) k++;
+                if (k < L.Count ? L[k] is Region : tail) continue;
+                L.Insert(i + 1, new Nd(rcread.WALL)); i++;
+            }
+        }
         /// <summary>EhSyncWalk 10097d20 marks every state that is open at a call that may throw, and EhSyncCleanDtor 10098b90 takes the unmarked ones out of the tables; both run behind the inliner
         /// and in front of every folding of constants (EhSynchronousCleanup 100996c0, called by dop2_InitialOptsAndSetup 100961b0).  So a state of the tables whose statements hold no call in the
         /// final code held one in a branch that was folded away later, like `if (allocator != other.allocator) clear(); else swap(..);` of the library.  The branch is written again at the start of
