@@ -25,7 +25,8 @@ public static class rcloopgoto {
             if (re.match(@"^if \(.*\) \{$", B[i].Trim()) is null) continue;
             int e = i + 1; int d = 1;
             for (; e < B.Count; e++) { string y = B[e].Trim(); d += y.Count(c => c == '{') - y.Count(c => c == '}'); if (d == 0) break; }
-            if (e + 1 >= B.Count || re.match(@"^(while \(.*\) \{|for \(.*\) \{|do \{)$", B[e + 1].Trim()) is null) continue;
+            // not a `do` loop: a way into its body that the text does not write as the loop's head changes when its test runs (review 25, lg5 n3)
+            if (e + 1 >= B.Count || re.match(@"^(while \(.*\) \{|for \(.*\) \{)$", B[e + 1].Trim()) is null) continue;
             var P = B.GetRange(i + 1, e - i - 1); if (P.Count == 0 || P.Any(l => l.Contains('{') || l.Contains('}') || l.Trim().StartsWith("goto") || l.Trim().StartsWith("return"))) continue;
             if (LAST.match(P[^1].Trim()) is not { } lm) continue;
             string v = lm.g(1); long K = long.Parse(lm.g(2)); string wide = P[^1].Trim().EndsWith("i64;") ? "i64" : "";          // an 8-byte counter keeps its i64 (review 25, lg4 q2)
