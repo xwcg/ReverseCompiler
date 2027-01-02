@@ -56,6 +56,8 @@ public static class rcmut {
                 string t = m.g(1); Lst<string> T = [flip(t)]; long k = CASTS.IndexOf(t);
                 if (t[1] is '1' or '4') T.Add(t[0] + (t[1] == '1' ? "4" : "8"));
                 if (t[1] is '8') T.Add(t[0] + "4");
+                // an address keeps 8 bytes: `(u4)&v` cuts the pointer, a text of another meaning (fr.cpp fr3: the search kept `f((u4)&v2)`)
+                if (y.Cut(m.end()).TrimStart().StartsWith("&")) T = new(T.Where(n => n[1] == '8'));
                 foreach (string n in T) body(i, y, y.Cut(0, m.start(1)) + n + y.Cut(m.end(1)), $"cast {i}:{m.start(1)} {n}");
                 body(i, y, y.Cut(0, m.start()) + y.Cut(m.end()), $"no cast {i}:{m.start(1)}");
             }

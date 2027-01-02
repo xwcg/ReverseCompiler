@@ -1340,6 +1340,7 @@ public static partial class rclow {
         /// <summary>an end that stands behind two ways.  FgCodeMotion 10048d90 (second part) puts a copy of the code behind a label in the place of every `jmp` there, when it is at most 20 bytes up to the next return or jump.
         /// Two ends of the same instructions are such copies when one of them works with a register that holds a known constant on its way: in an end of its own the front (constant propagation of the optimizer) would have folded
         /// it.  The second one goes, the first one's way leads to the other: what both read is one variable, set on both ways.  Option uncopy: "0" off, "all" without asking for the constant</summary>
+        static readonly int UNCOPYN = env("RC_UNCOPYN") is { Length: > 0 } un ? int.Parse(un) : 0;
         public void uncopy() {
             uncopies = 0; var how = opts.Get("uncopy"); if (how == "0" || fn.eh is not null) return;
             bool rest(rcfn.Ins x) => x.mn is "ret" or "pop" or "jmp" || x.mn is "add" or "lea" && x.ops[0].k == "r" && x.ops[0].reg == "rsp" || x.mn!.StartsWith("mov", StringComparison.Ordinal) && x.ops[0].k == "r" && CALLEE.Has(x.ops[0].reg!) && x.ops[1].k == "m";
@@ -1364,7 +1365,9 @@ public static partial class rclow {
                 while (n > 0 && rest(ins[a.end - n])) n--;
                 if (n == 0 || n == a.end - a.start && n == b.end - b.start) continue;
                 var (ka, kb) = (a.end - n, b.end - n);
-                if (how != "all" && !known(a.start, ka, a.end) && !known(b.start, kb, b.end)) continue;
+                // test (RC_UNCOPYN=N): without the proof when N or more ends of the function are this same end (the cases of a switch: FgCodeMotion 10048d90 copies one end to every jump, 20.97)
+                bool many = UNCOPYN > 0 && ends.Count(e => e.term == a.term && e.end - e.start >= n && range(n).All(j => ins[e.end - 1 - j].text == ins[a.end - 1 - j].text)) >= UNCOPYN;
+                if (how != "all" && !many && !known(a.start, ka, a.end) && !known(b.start, kb, b.end)) continue;
                 // the blocks that hold the two ends (a conditional move has cut them), and the place where each one starts
                 (long, int)? place(long k, long e) { foreach (long i in order) for (int z = 0; z < B[i].S.Count; z++) if (B[i].S[z].k >= k && B[i].S[z].k < e) return (i, z); return null; }
                 if (place(ka, a.end) is not (long, int) A || place(kb, b.end) is not (long, int) C || B[A.Item1].S.Skip(A.Item2).Any(s => s.k < ka || s.k >= a.end) || B[C.Item1].S.Skip(C.Item2).Any(s => s.k < kb || s.k >= b.end)) continue;

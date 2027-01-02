@@ -1813,6 +1813,7 @@ public static partial class rcalt {
         if (n > 1) M.Add(("exit", "share returns", shares));
         if (g > 1) M.Add(("guard", "guards everywhere", guards));
         M.Extend(rcways.alternatives(s, t));
+        if (Environment.GetEnvironmentVariable("RCALT_loopgoto") != "0") M.Extend(rcloopgoto.alternatives(s));        // a loop entered twice (LgFindLoops 06.8)
         M.Extend(armobjects(s));
         M.Extend(indexes(s));
         M.Extend(objectsteps(s));

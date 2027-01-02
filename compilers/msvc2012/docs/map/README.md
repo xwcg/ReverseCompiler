@@ -8,7 +8,7 @@ the code (tables, files, messages, memory); **named** = an older note names it, 
 
 | Chapter | Routines | Bytes | proved | checked | read | none | named | - | understood, by bytes |
 |---|---|---|---|---|---|---|---|---|---|
-| 01 Start-up, switches, tables, the files of the front end | 1606 | 365545 | 5 | 0 | 0 | 1206 | 23 | 372 | 72 % |
+| 01 Start-up, switches, tables, the files of the front end | 1606 | 365545 | 5 | 0 | 0 | 1206 | 25 | 370 | 72 % |
 | 02 The reader: from the expression stream to the first list | 210 | 106127 | 65 | 0 | 120 | 24 | 0 | 1 | 96 % |
 | 03 Setting a function up: returned objects, exceptions, buffer checks, warnings | 176 | 59708 | 26 | 0 | 150 | 0 | 0 | 0 | 100 % |
 | 04 Inline expansion | 132 | 46090 | 47 | 0 | 61 | 24 | 0 | 0 | 100 % |
@@ -28,10 +28,10 @@ the code (tables, files, messages, memory); **named** = an older note names it, 
 | 18 The stack frame, prologue and epilogue | 97 | 39847 | 57 | 0 | 10 | 0 | 3 | 27 | 91 % |
 | 19 Late peepholes on SSA form | 212 | 109723 | 123 | 6 | 79 | 4 | 0 | 0 | 100 % |
 | 20 Cleaning up and the scheduler | 106 | 37279 | 32 | 0 | 74 | 0 | 0 | 0 | 100 % |
-| 21 Encoding | 240 | 57109 | 80 | 0 | 4 | 0 | 13 | 143 | 58 % |
+| 21 Encoding | 240 | 57109 | 80 | 0 | 4 | 0 | 14 | 142 | 58 % |
 | 22 Object file, unwind data, debug data | 256 | 43604 | 15 | 0 | 1 | 0 | 9 | 231 | 12 % |
-| 02 to 21, the part that makes the code | 3303 | 1187380 | 1655 | 6 | 1288 | 120 | 20 | 214 | 96.9 % |
-| all | 5165 | 1596529 | 1675 | 6 | 1289 | 1326 | 52 | 817 | 89 % |
+| 02 to 21, the part that makes the code | 3303 | 1187380 | 1655 | 6 | 1288 | 120 | 21 | 213 | 96.9 % |
+| all | 5165 | 1596529 | 1675 | 6 | 1289 | 1326 | 55 | 814 | 89 % |
 
 ## 01 Start-up, switches, tables, the files of the front end
 

@@ -302,7 +302,8 @@ public static partial class rcfn {
         public static bool SEHON => env("RC_SEH") != "0" && !SEHOFF;
         /// <summary>The compiler leaves the __finally body twice: as the piece of its own that the scope table names, and inline behind the `__try` body on the normal way.
         /// The inline copy makes the same calls in the same order as the piece: it ends behind the last of them, then behind as many stores as the piece makes after
-        /// its last call.  Not verified in the code (the routine that makes the two copies is not read); probe runs/low/claude/leafold/sj.cpp sj2</summary>
+        /// its last call.  The copy is SehCloneFinally 10225950's (model/SetupSeh.cs DuplicateFinallyBody: the body cloned behind the `__try` before the optimizer, AbnormalTermination() made 0 in it); where it ends is
+        /// found by the piece's calls and stores, not read from the code; probe runs/low/claude/leafold/sj.cpp sj2</summary>
         void fincopy((long begin, long end, long filter, long target) sc, long si) {
             if (im.runtime_function(sc.filter) is not { } rf || im.@base + rf.Item1 != sc.filter) return;
             Fn pf; try { pf = new Fn(sc.filter, rf.Item2 - rf.Item1); } catch (Exception) { return; }

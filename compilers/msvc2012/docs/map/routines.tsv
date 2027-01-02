@@ -1251,7 +1251,7 @@ chapter	pass	address	routine	bytes	sources	status	where	remark
 01	MainInit	10128440	getmem	382	100%	-		
 01	MainInit	100f99a0	ArchExtensionSupport::SetArchSupport	144	100%	-		
 01	MainInit	100f99f0	SetDiagnosticMutex	48	100%	-		
-01	MainInit	101b523c	__security_check_cookie	15	100%	-		
+01	MainInit	101b523c	__security_check_cookie	15	100%	named		
 01	MainInit	100f36e0	MscFltInit	383	100%	-		
 01	MainInit	1010ac10	FPMOperationIsAllowed	237	100%	proved	../expressions.md	proved with OptFuncExpr
 01	MainInit	100f3860	__FMadd	82	100%	-		
@@ -1272,7 +1272,7 @@ chapter	pass	address	routine	bytes	sources	status	where	remark
 01	build_predef	10101770	symadd	229	100%	-		
 01	build_predef	10123280	SsrFixAaAddressed	207	100%	-		
 01	build_predef	10101860	addsegment	86	100%	-		
-01	build_predef	10120090	rwlock::Release	41	100%	-		
+01	build_predef	10120090	rwlock::Release	41	100%	named		
 01	build_predef	10122f80	seginit	244	100%	-		
 01	build_predef	10100da0	build_PData_seg	73	100%	-		
 01	build_predef	10100d60	build_XData_seg	57	100%	-		
@@ -4788,7 +4788,7 @@ chapter	pass	address	routine	bytes	sources	status	where	remark
 21	EncEmitFunc	1011c410	CoffAttachDataBuffersToSegments	651	100%	-		
 21	EncEmitFunc	1011daa0	IfileCreate	111	100%	-		
 21	EncEmitFunc	1011db10	CoffCheckNumberOfSections	48	100%	-		
-21	EncEmitFunc	1011cbf0	GetSegmentAlign	259	100%	-		
+21	EncEmitFunc	1011cbf0	GetSegmentAlign	259	100%	named		
 21	EncEmitFunc	1011cbb0	SSUpdateAlign	51	100%	-		
 21	EncEmitFunc	1011e160	put_init	209	97%	-		
 21	EncEmitFunc	1011d550	consider_initializer	358	97%	-		
