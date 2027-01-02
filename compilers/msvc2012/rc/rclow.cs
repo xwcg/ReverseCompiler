@@ -747,6 +747,7 @@ public static partial class rclow {
             widened();
             cleared();
             compared();
+            shiftzero();
             truth4();
             fcmps();
             fsubs();
