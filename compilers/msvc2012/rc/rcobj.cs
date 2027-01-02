@@ -1459,8 +1459,8 @@ public static partial class rcobj {
 
     /// <summary>the text with the objects of the exception tables; the flat text without marks where that is not possible</summary>
     // rcobj.py:986
-    public static string raised(string text, long va) {
-        if (RAISED is not null) return RAISED(text, va);
+    public static string raised(string text, long va) => RAISED is not null ? RAISED(text, va) : imported(written(text, va));
+    static string written(string text, long va) {
         text = dotted(text, va);
         var p = rceh.parent(va);
         va = p is null ? va : p.Value.Item1;                  // a piece is written by its parent's text
