@@ -237,8 +237,11 @@ public static partial class rclow {
             var c = q.nodes().FirstOrDefault(z => z.op == "call" && z.a.Any(b => ReferenceEquals(b, n))); return c is not null && !(q.kind == "eff" && ReferenceEquals(q.e, c));
         }
         static readonly bool HANDED = env("RC_ARGV") != "0";
-        /// <summary>the address of an argument calculated in front of that of an argument further right, in a function with exception states: nothing is scheduled there, and a call calculates its arguments from the last to
-        /// the first, so the address was a variable set in front of the call (`q = this + 128; f(q, p + 128)`).  Written into the call the two stand the other way round.  Option soon, "0": off; RC_SOON=0</summary>
+        /// <summary>the address of an argument calculated in front of that of an argument further right, in a function with exception states.  Schedule 100bf7e0 is not run on such a function (dop2_PreEncode 10092050, rc_passes 2), and
+        /// a call calculates its arguments from the last to the first (rc_passes 29.8).  So the address was a variable set in front of the call (`q = this + 128; f(q, p + 128)`); written into the call the two stand
+        /// the other way round.  It has one reader and is still a variable: GoptSingleUseCopyProp 1010c770 refused it at a mark further down in the block (rc_passes 67.2), here the end of a state.
+        /// Option soon, "0": off; RC_SOON=0</summary>
+        // probes: one source per branch, rc_passes 102.38
         bool sooner(long i, long p, long j, N n) {
             if (!SOON || fn.eh is null || opts.Get("soon") == "0") return false;
             var S = B[i].S; var (s, q) = (S[p], S[j]);
