@@ -2585,7 +2585,7 @@ public static partial class rclow {
         if (L.fits != 0) A["fit"] = L.fn.eh is null ? ["", .. range(1, L.layouts(LAYOUTS)).Select(k => str(k)), "old"] : ["", .. range(0, L.layouts(LAYOUTS)).Select(k => str(k))]; foreach (var (k, v) in L.borders(BORDERS)) A[k] = ["", v];  // partitions of the frame that fit the layout, and the one by addresses
         if (L.flagged.Count > 0) A["hid"] = ["", "1"];
         var np = sorted(L.handed()).Select(n => str(n)).ToLst() + L.np;
-        if (np.Count > 0) A["np"] = once(np + [""]);
+        if (np.Count > 0) A["np"] = L.unused is long u ? once(np.Where(n => n != "" && int64(n) <= u).ToLst() + [""] + np) : once(np + [""]);       // more than the saved registers allow: a later try
         foreach (var (k, (sure, poss)) in L.extra.Items)      // arguments of a call without a known prototype
             A[F("a%d", k)] = sorted(range(sure, poss + 1).Select(j => str(j)), v => v != str(L.first_[k]));
         return A;

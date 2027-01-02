@@ -666,7 +666,7 @@ public static partial class rclow {
             uncopy();
             nullcopy();
             webs();
-            if (need > @params.Count) {                       // a later argument is set: the one before it is handed on
+            if (need > @params.Count && !(unused is long u && need > u)) {                       // a later argument is set: the one before it is handed on
                 init(addr, new Obj(this.opts.Items) { ["np"] = need }, this.dec);
                 return;
             }
@@ -1367,8 +1367,14 @@ public static partial class rclow {
         }
         /// <summary>how many parameters there can be.  A local shares the home cell of a parameter only when that one is read as a
         /// plain operand on every way (MdmFlagUnsafeForStackPackParams): a local in the home cell of a register that the
-        /// function's own code never reads shows that there is no such parameter</summary>
+        /// function's own code never reads shows that there is no such parameter.
+        /// A saved register takes any home cell nothing names (MdmUsesOneParamHomeLocation 1008fc00), which says nothing as a rule.  In a function with a cookie GSShadowPtrParams 100967f0 works with copies of the
+        /// parameters, and the mark it leaves (0x577) names every parameter that has a copy, and one that is handed on has as a rule: a saved register in home cell i shows that parameter i is not handed on, a cell passed
+        /// over that it may be (rc_passes 102.42; RC_SAVEHOME=0)</summary>
         // rclow.py:1001
+        /// <summary>the first parameter that a saved register shows is not handed on (`most`); the first text has no more parameters than that</summary>
+        public long? unused;
+        static readonly bool SAVEHOME = env("RC_SAVEHOME") != "0";
         public long? most() {
             Set<string> own = []; Set<long> cells = [], saves = [];
             foreach (var (k, x) in enumerate(ins)) {
@@ -1398,7 +1404,15 @@ public static partial class rclow {
             }
             var n = list(range(4).Where(i => own.Has(rcfn.ARG_G[i]) || own.Has(rcfn.ARG_X[i])));
             var free = list(sorted(cells - saves).Where(i => !n.Contains(i)));
-            return Py.on(free) && !(Py.on(n) && n[-1] > min(free)) ? min(free) : null;
+            long? top = Py.on(free) && !(Py.on(n) && n[-1] > min(free)) ? min(free) : null; unused = null;
+            if (SAVEHOME && fn.cookiecell is not null && saves.Count > 0) {
+                // the free cells are taken in their order, so one that was passed over below the last save belongs to a parameter that is used
+                // What the code shows to be read on some way (in a loop that writes the register later: 0x14245f970), here or by a callee, counts before the cell: a handed-on parameter can go without a copy (0x14245f5f0)
+                var live = rcsig.live_in(va).Item1;
+                long used = max(n.Concat(range(0, 4).Where(i => live.Has(rcfn.ARG_G[i]) || live.Has(rcfn.ARG_X[i]))).Concat(range(0, max(saves)).Where(i => !saves.Contains(i))).Append(-1));
+                if (saves.Where(i => i > used).ToLst() is { Count: > 0 } behind) { unused = min(behind); top = min(top ?? 4, unused.Value); }
+            }
+            return top;
         }
         /// <summary>locations and types of the parameters and of every call's arguments</summary>
         // rclow.py:1033
