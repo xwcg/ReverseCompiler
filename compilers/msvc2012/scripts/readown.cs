@@ -7,7 +7,7 @@ public static class readown {
     static string g(Lst<rccmp.GI> I) => "; ".Join(I.Select(i => str(i).Cut(null, 70)));
 
     /// <summary>the image of the file, made when it is older than the file</summary>
-    static string made(string file) {
+    public static string made(string file) {
         string name = winpath.name(file).RSplitBy(".", 1)[0], d = winpath.P(extbuild.BUILD, name), obj = d + "\\" + name + ".obj";
         var (cl, cenv) = extbuild.env();
         bool old = !File.Exists(obj) || File.GetLastWriteTimeUtc(obj) <= File.GetLastWriteTimeUtc(file);

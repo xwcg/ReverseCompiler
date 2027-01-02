@@ -65,6 +65,7 @@ Made by `bin/rc modlist` from the first sentence of each file. The full descript
 | `rcpe` | The game image as data: bytes of a function, its unwind record and whether it has C++ exception handling. |
 | `rccl` | The real compiler as an oracle, stock or with single passes switched off by a byte patch of c2.dll. |
 | `rccmp` | The exact comparer: a compiled function (listing + object file of rccl) against the game's bytes. |
+| `rctab` | The exception side of a function compared, next to `rccmp`: unwind records, C++ tables (states, places, try blocks, types), `__try` tables, and the code of every piece they name. Asked only for a function whose own code is equal. |
 | `rccoff` | COFF object reader for the comparer: sections, symbols and relocations of an x64 .obj written by cl. |
 | `rcintrin` | which number c2 gives each compiler intrinsic (tuple opcode 0x553, number at +0x48). |
 | `rcsig` | Signatures for the reverse compiler: which argument registers a callee takes. |
@@ -220,6 +221,7 @@ Measuring and looking (compilers/msvc2012/scripts). They run from any folder: `b
 | `echo` | echo N SEED NAME [MIN MAX]: directed repair of first texts, no known source needed. |
 | `ehforms` | ehforms OUT WHY [N]: exception functions of a first-text run that got no objects for the reason WHY, by the code of their clean-up pieces: offsets, addresses and constants left out; |
 | `ehrun` | ehrun funs\|pieces\|both N SEED OUT [OLD]: first text of N random functions with exception tables (24-900 B, catch pieces left out) or of N random pieces, compiled and compared -> runs/low/OUT_funs.json, OUT_pieces.json (format of first); |
+| `ehtabs` | ehtabs N SEED OUT [LO HI] [all=1]: first texts of N random functions with exception tables, and of those with exact code how many have equal tables and pieces too (`rctab`); ehtabs own FILE.cpp [TEXT.cpp \| read]: control on own probes |
 | `ehshare` | ehshare OUT: exact share of the functions with an exception table by the kinds of their unwind actions, projects and game (first2) |
 | `ehshow` | ehshow ADDR..: bytes of the function, exception tables, pieces, first text |
 | `ehtry` | ehtry FILE..: every file = '// ADDR' line + variants separated by lines '====': rows and differences of each variant |
