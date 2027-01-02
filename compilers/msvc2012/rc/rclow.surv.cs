@@ -143,6 +143,46 @@ public static partial class rclow {
                 foreach (long i in order) B[i].succ = goes(i); foreach (long i in order) B[i].pred = new(order.Where(q => B[q].succ.Contains(i))); scan();
             }
         }
+        /// <summary>how many one-armed branches keptarm() gave an arm for the value that stays</summary>
+        public long keptarms;
+        /// <summary>`mov r8,[b+d]; ..; jne J; lea rdx,[b+k]; J: call g(.., rdx, r8)`: a value loaded in front of a branch although only the call behind the join reads it.  NColProcessCandidateRegion 10068680 puts such a load back into its one reader (the load costs no less than the reader
+        /// gains: NColBenefitOfUsesInRange 100c7580, MdmDefCost 1019bc00, NColFoldAwayRegion 1009aa20), unless the address register b is dead there and cannot be kept until then: NColCanExtendAlreadyProcessed 100c8a70 asks NColExternalFlowEntersRange 100c8bd0 whether a way leads
+        /// into the blocks behind b's last reader that comes from somewhere else.  With `if (c) v = q;` the other way comes from the block of the test, where b is still alive, and the load goes down.  With a second arm for the value that stays, `if (!c) w = v; else w = q;` (or `?:`, or a
+        /// small function with two returns), the way comes out of that arm, where b is dead, and the load stays in front.  The copy in the arm and its jump leave nothing in the bytes.  Only when the arm is the last reader of b and nothing between the load and the call can change the
+        /// place.  Option kept: "0" off; RC_KEPTARM=0</summary>
+        // probes: one function per branch, rc_passes 102.45
+        void keptarm() {
+            keptarms = 0; if (!KEPTARM || off("kept")) return; scan();
+            foreach (long a in order.ToList()) {
+                if (!B0.Has(a) || B[a].S.Count != 1 || B[a].S[0] is not { kind: "def", e: { } q } d || !d.d.IsInt || !d.alt.IsNone || B[a].pred.Count != 1 || goes(a).Count != 1 || effect(q)) continue;
+                long p = B[a].pred[0], j = goes(a)[0], v = d.dw; if (j == p || j == a || B[j].pred.Count != 2 || !B[j].pred.Contains(p) || B[p].next != a || B[p].S.Count == 0 || B[p].S[^1] is not { kind: "br", e: { op: "cmp" } c } br || c.T.c == 5 || br.x != j || bycmov(br)) continue;
+                // the reader: a call behind the join with nothing in front of it that writes
+                var S = B[j].S; int at = S.ToList().FindIndex(s => s.kind != "def" || s.trees().Any(t => effect(t))); if (at < 0 || S[at].e is not { op: "call" } g) continue;
+                bool reads(St s, long w) => s.nodes().Any(n => n.op == "r" && n.isi && n.i == w);
+                bool early = false; for (int k = B[p].S.Count - 2; k >= 0 && !early; k--) {
+                    var l = B[p].S[k]; if (l.kind != "def" || l.trees().Any(t => effect(t))) break;
+                    if (!l.d.IsInt || l.e is not { op: "m", a: [{ op: "r", isi: true } b, null] } m || Py.on(m.mem.va) || m.mem.so is not null || m.T.c == 5 || l.dw == v || dfnof(l.dw).Count != 1 || useof(l.dw) is not { Count: 1 } U || U[0].Item1 != j || U[0].Item2 != at) continue;
+                    if (!g.a.Any(x => x is { op: "r", isi: true } && x.i == l.dw && x.T.n == m.T.n)) continue;
+                    // b: read in the arm, and nowhere on the way behind it
+                    early = reads(d, b.i) && b.i != v && !after(j, b.i);
+                }
+                if (!early) continue;
+                // the chosen value gets a variable of its own, when the block of the join holds every reader
+                var at_ = reached(v, d, ids(dfnof(v).Select(x => x.Item3).Where(x => x != d))); var R = useof(v).Where(u => at_.Has((u.Item1, u.Item2))).ToList(); if (R.Count == 0 || R.Any(r => r.Item1 != j)) continue; var T = q.T; var N = R.Select(u => u.Item4).ToList(); if (N.Any(n => n.T.n != T.n)) continue;
+                long w = @new((cls.Get(v) is 2 ? 2 : 1, T.n)); foreach (var n in N) n.x = w; B[a].S[0] = new St("def", w, q, d.k);
+                var Z = new Blk(max(B.Keys) + 1); (Z.S, Z.next, Z.term) = ([new St("def", w, new N("r", [], T, v), d.k)], j, "jmp"); B[Z.id] = Z; order.Insert(order.Index(a), Z.id);
+                br.e = new N("cmp", c.a, c.T, INV[c.i]); br.x = a; B[p].next = Z.id; keptarms++;
+                foreach (long i in order) B[i].succ = goes(i); foreach (long i in order) B[i].pred = new(order.Where(x => B[x].succ.Contains(i))); scan();
+            }
+            // is the value of w read in block j or behind it, before it is set again?
+            bool after(long j, long w) {
+                var seen = new HashSet<long>(); var K = new Stack<long>([j]); while (K.Count > 0) {
+                    long i = K.Pop(); if (!seen.Add(i)) continue; bool set = false; foreach (var s in B[i].S) { if (s.nodes().Any(n => n.op == "r" && n.isi && n.i == w)) return true; if (s.kind == "def" && s.d.IsInt && s.dw == w) { set = true; break; } } if (!set) foreach (long t in goes(i)) K.Push(t);
+                }
+                return false;
+            }
+        }
+        static readonly bool KEPTARM = env("RC_KEPTARM") != "0";
         /// <summary>how many tests surviving() put an address in front of</summary>
         public long survs;
         /// <summary>`je X; ..; mov r,[q]; jmp J; X: xor r,r; J: test r,r; je ..`: on the way over X the value is a constant, and GoptConstantFoldCompareBlk 101119f0 leads such a way past the test: it walks from the start of the block over labels, jumps, marks, artificial statements and one
