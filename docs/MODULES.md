@@ -221,7 +221,7 @@ Measuring and looking (compilers/msvc2012/scripts). They run from any folder: `b
 | `echo` | echo N SEED NAME [MIN MAX]: directed repair of first texts, no known source needed. |
 | `ehforms` | ehforms OUT WHY [N]: exception functions of a first-text run that got no objects for the reason WHY, by the code of their clean-up pieces: offsets, addresses and constants left out; |
 | `ehrun` | ehrun funs\|pieces\|both N SEED OUT [OLD]: first text of N random functions with exception tables (24-900 B, catch pieces left out) or of N random pieces, compiled and compared -> runs/low/OUT_funs.json, OUT_pieces.json (format of first); |
-| `ehtabs` | ehtabs N SEED OUT [LO HI] [all=1]: first texts of N random functions with exception tables, and of those with exact code how many have equal tables and pieces too (`rctab`); ehtabs own FILE.cpp [TEXT.cpp \| read]: control on own probes |
+| `ehtabs` | ehtabs N SEED OUT [LO HI] [all=1]: first texts of N random functions with exception tables, and of those with exact code how many have equal tables and pieces too (`rctab`); ehtabs at OUT ADDR..: the functions at these addresses; ehtabs text ADDR FILE.cpp ..: texts written by hand for one function; ehtabs own FILE.cpp [TEXT.cpp \| read]: control on own probes |
 | `ehshare` | ehshare OUT: exact share of the functions with an exception table by the kinds of their unwind actions, projects and game (first2) |
 | `ehshow` | ehshow ADDR..: bytes of the function, exception tables, pieces, first text |
 | `ehtry` | ehtry FILE..: every file = '// ADDR' line + variants separated by lines '====': rows and differences of each variant |

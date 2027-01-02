@@ -1109,7 +1109,7 @@ public static partial class rcobj {
             var K = Q.Where(q => !(q.line && ENDS.Is(q.h))).ToLst();
             if (K.Count > 0 && !any(N, x => x.Item3) && Q.Count > 0 && Q[-1] is { line: true, h: "return (s8)a0;" or "return a0;" } && !DELETES.Has(flat(K))) return inner(L, i, K);
             if (K.Count > 0 && (par.Count > 1 || hit && K.Count > 1 || any(Q, q => q.line && q.h.StartsWith("return ")) && !(hit && K.Count == 1))) return @explicit(L, i, "a0", 8);
-            if (K.Count > 0 || any(N, x => x.Item3)) return destructor(N, L.Cut(null, i) + own);
+            if (K.Count > 0 || any(N, x => x.Item3)) return destructor(N, own, L.Cut(null, i));
             if (L.Count > 0 && L[-1].line && ENDS0.Is(L[-1].h)) L = L.Cut(null, -1);
             (var M, var init, var kp, var args, own) = klass("rt_fn", L, "a0", 8, "");
             foreach (var (_, v) in zip(kp, args)) if (!others().Contains(v)) throw new Fail("a local in front of the bases");
@@ -1268,10 +1268,29 @@ public static partial class rcobj {
         /// <summary>the head of a class with the parts M; a part `: C` is its base class</summary>
         static string outer(string c, Lst<string> M) => M.Count > 0 && M[0].StartsWith(": ") ? $"struct {c} {M[0]} {{ {" ".Join(M.Cut(1))}" : $"struct {c} {{ {" ".Join(M)}";
 
+        /// <summary>is a variable other than the object me named in both lists</summary>
+        bool shares(Lst<Nd> A, Lst<Nd> B, string me) { var N = set(NAME.findall(flat(B))); return any(NAME.findall(flat(A)), v => v != me && N.Has(v)); }
+        /// <summary>a destructor: front = the statements in front of the first state, own = those inside it.  The front end stores the address of the virtual table before it enters the state of the bases and members;
+        /// written by hand in the body that store comes behind the state's beginning, with the same bytes and another table "place in the code -> state".  So the front stays in the function, and the rest is the
+        /// destructor of a class of its own, expanded behind it (option RCOBJ_front); a value of the front that the rest reads keeps the old form</summary>
         // rcobj.py:886
-        public Lst<Nd> destructor(Lst<(long, Lst<Nd>, bool)> N, Lst<Nd> own) {
+        public Lst<Nd> destructor(Lst<(long, Lst<Nd>, bool)> N, Lst<Nd> own, Lst<Nd> front) {
             var M = bases(N, "a0");
             while (own.Count > 0 && ends(own[-1])) own.Pop();
+            if (!copied && rcdtor.on("front") && any(front, q => !q.line || q.h != "") && !shares(front, own, "a0")) {
+                try {
+                    return attempt(() => {
+                        var (p, _, tx) = body(write(own.Copy()), "a0", 0, "");
+                        if (p.Count > 0) throw new Fail("value for a destructor");
+                        n += 1; string c = $"T{n}";
+                        structs.Add($"{outer(c, M)} __forceinline ~{c}() {{ {tx} }} }};"); structs.Add("struct rt_fn { char b[8]; ~rt_fn(); };");
+                        var R = write(front.Copy()).Select(me).ToLst() + [new Nd($"(({c}*)(s8)this)->{c}::~{c}();")];
+                        sig = "rt_fn::~rt_fn()"; return R;
+                    });
+                }
+                catch (Fail) { }                              // the old form
+            }
+            own = front + own;
             if (copied) {
                 var (p, _, tx) = body(write(own), "a0", 0, "");
                 if (p.Count == 0) {

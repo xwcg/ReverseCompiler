@@ -717,6 +717,9 @@ public static partial class rcobj {
             throw new Fail("call that builds an object");
         }
 
+        /// <summary>the state of an object begins behind its constructor, so all that stands between its first store and the beginning of its state is the constructor's (stores to other places too); behind an empty or a
+        /// shorter constructor the same statements lie inside the state: the same bytes, another table "place in the code -> state".  Tried first by local() (option RCOBJ_upto)</summary>
+        bool upto;
         /// <summary>how the object v in front of L[i] was made: (index of its first statement, "call" | "stores" | "body" | "early", data):
         /// the call (callof), its stores, (statements of the constructor, statements behind it), None</summary>
         // rcscope.py:501
@@ -730,6 +733,10 @@ public static partial class rcobj {
             while (b != 0 && L[b - 1].line && stores.Is(L[b - 1].h)) b -= 1;
             if (!rcscope.word(v, flat(L.Cut(null, b)))) return (b, "stores", Val.Of(L.Cut(b, i)));
             b = next(range(L.Count).Where(x => rcscope.word(v, flat([L[x]]))));
+            if (upto && b < i && !any(L.Cut(b, i), n => n is Out or Flag or Region) && !rcscope.word("return", flat(L.Cut(b, i)))) {
+                if (L[b].line && rcdtor.on("based") && starts(L, (int)b, v) is var a && a >= 0) b = a;
+                return (b, "body", Val.Of((L.Cut(b, i), new Lst<Nd>())));
+            }
             long e = maxOr(range(b, i).Where(x => Py.on(rcdtor.calls(flat([L[x]]), new()))), -1);
             if (e >= 0 && rcdtor.on("ctor") && !any(L.Cut(b, i), n => n is Out or Flag or Region) && !rcscope.word("return", flat(L.Cut(b, i)))) {
                 while (e + 1 < i && L[e + 1].line && stores.Is(L[e + 1].h)) e += 1;     // calls between its first store and its state: they are the constructor's
@@ -972,6 +979,14 @@ public static partial class rcobj {
         /// <summary>a local object or a temporary whose destructor is expanded: (index of its first statement, the list from there on)</summary>
         // rcscope.py:689
         public (long, Lst<Nd>) local(Lst<Nd> L, long i, string later = "") {
+            if (!upto && rcdtor.on("upto")) {
+                var d0 = decl.Copy();
+                try { return attempt(() => { upto = true; try { return local1(L, i, later); } finally { upto = false; } }); }
+                catch (Fail) { decl = d0; }
+            }
+            return local1(L, i, later);
+        }
+        (long, Lst<Nd>) local1(Lst<Nd> L, long i, string later) {
             long k = ((Region)L[i]).k;
             var s = S[k];
             var (v, b, how, data, body, after) = scope(L, i, later);
@@ -1239,10 +1254,13 @@ public static partial class rcobj {
                 var K = N[0].Item2.Cut(few);
                 N[0] = (N[0].Item1, N[0].Item2.Cut(null, few), N[0].Item3);
                 var M = bases(N, me);
-                var (p, _, tx) = this.body(write(L.Cut(null, i) + own), me, 0, flat(K));
-                if (Py.on(p)) throw new Fail("value for a destructor");
+                // statements in front of the state stay in front of the destructor (see destructor in rcobj.cs)
+                Lst<Nd> front = []; string? tx = null;
+                string filled(Lst<Nd> Q) { var (p, _, x) = this.body(write(Q), me, 0, flat(K)); if (Py.on(p)) throw new Fail("value for a destructor"); return x; }
+                if (i > 0 && rcdtor.on("front") && !shares(L.Cut(null, i), own, me)) try { tx = attempt(() => filled(own.Copy())); front = L.Cut(null, i); } catch (Fail) { }
+                tx ??= filled(L.Cut(null, i) + own);
                 structs.Add($"{outer(c, M)} __forceinline ~{c}() {{ {tx} }} }};");
-                @out = new Lst<Nd> { $"(({c}*){name})->~{c}();" } + K;
+                @out = front + new Lst<Nd> { $"(({c}*){name})->~{c}();" } + K;
             }
             else {
                 var K = L.Cut(i + 1);
