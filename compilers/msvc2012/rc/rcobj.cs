@@ -1272,15 +1272,16 @@ public static partial class rcobj {
         bool shares(Lst<Nd> A, Lst<Nd> B, string me) { var N = set(NAME.findall(flat(B))); return any(NAME.findall(flat(A)), v => v != me && N.Has(v)); }
         /// <summary>a destructor: front = the statements in front of the first state, own = those inside it.  The front end stores the address of the virtual table before it enters the state of the bases and members;
         /// written by hand in the body that store comes behind the state's beginning, with the same bytes and another table "place in the code -> state".  So the front stays in the function, and the rest is the
-        /// destructor of a class of its own, expanded behind it (option RCOBJ_front); a value of the front that the rest reads keeps the old form</summary>
+        /// destructor of a class of its own, expanded behind it (option RCOBJ_front); a value of the front that the rest reads keeps the old form.  Not verified in the code: shown on probes with known
+        /// source (rc_passes 102.30); the front end is decompiled (docs frontend.md), the routines that place the state (candidates DestroyBaseClasses 10067b60, the state stack and unwind 100cdac0) are not read</summary>
         // rcobj.py:886
         public Lst<Nd> destructor(Lst<(long, Lst<Nd>, bool)> N, Lst<Nd> own, Lst<Nd> front) {
             var M = bases(N, "a0");
-            while (own.Count > 0 && ends(own[-1])) own.Pop();
             if (!copied && rcdtor.on("front") && any(front, q => !q.line || q.h != "") && !shares(front, own, "a0")) {
                 try {
                     return attempt(() => {
-                        var (p, _, tx) = body(write(own.Copy()), "a0", 0, "");
+                        var own2 = own.Copy(); while (own2.Count > 0 && ends(own2[-1])) own2.Pop();
+                        var (p, _, tx) = body(write(own2), "a0", 0, "");
                         if (p.Count > 0) throw new Fail("value for a destructor");
                         n += 1; string c = $"T{n}";
                         structs.Add($"{outer(c, M)} __forceinline ~{c}() {{ {tx} }} }};"); structs.Add("struct rt_fn { char b[8]; ~rt_fn(); };");
@@ -1291,6 +1292,7 @@ public static partial class rcobj {
                 catch (Fail) { }                              // the old form
             }
             own = front + own;
+            while (own.Count > 0 && ends(own[-1])) own.Pop();           // behind the join, as before the rule (RCOBJ_front=0 gives the old form exactly)
             if (copied) {
                 var (p, _, tx) = body(write(own), "a0", 0, "");
                 if (p.Count == 0) {

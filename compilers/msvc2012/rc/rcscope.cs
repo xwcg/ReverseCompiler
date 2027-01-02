@@ -718,7 +718,8 @@ public static partial class rcobj {
         }
 
         /// <summary>the state of an object begins behind its constructor, so all that stands between its first store and the beginning of its state is the constructor's (stores to other places too); behind an empty or a
-        /// shorter constructor the same statements lie inside the state: the same bytes, another table "place in the code -> state".  Tried first by local() (option RCOBJ_upto)</summary>
+        /// shorter constructor the same statements lie inside the state: the same bytes, another table "place in the code -> state".  Tried first by local() (option RCOBJ_upto).  Not verified in the code: shown on
+        /// probes with known source (rc_passes 102.30); the front end's routines that place the state are not read</summary>
         bool upto;
         /// <summary>how the object v in front of L[i] was made: (index of its first statement, "call" | "stores" | "body" | "early", data):
         /// the call (callof), its stores, (statements of the constructor, statements behind it), None</summary>
