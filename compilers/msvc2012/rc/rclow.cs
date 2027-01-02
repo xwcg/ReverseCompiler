@@ -779,6 +779,7 @@ public static partial class rclow {
             setabove();
             slotarms();
             botharms();
+            keptarm();
             surviving();
             viamember();
             readagain();
