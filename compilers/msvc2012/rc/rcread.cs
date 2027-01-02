@@ -1698,6 +1698,222 @@ public static partial class rcread {
     /// <summary>the text for the choices q (A: all axes, L0: the lifter's object without any), its struct copies put together</summary>
     // rcread.py:1469
     static readonly string WAITS = env("RC_WAITS") ?? "1";
+    /// <summary>`if (x0_FUN_ed00() == 0) { body } else { handler }` -> `__try { body } __except (1) { handler }`: the way to the body behind `__except` that the lifter took on a marker (rcfn sehbr, the
+    /// scope table of __C_specific_handler).  Only the constant filter 1 so far; a filter piece keeps the marker.  The locals written in the body get their address-taken mark from the compiler itself
+    /// (ProcessEhAliasing 1018acd0, 05.4.6).  Probe runs/low/claude/leafold/sj.cpp sj1</summary>
+    /// <summary>the filter of each `__except` of the scope table: 1, or the expression its filter piece returns.  The piece is read as a function of its own: its first
+    /// argument is the EXCEPTION_POINTERS of the exception (_exception_info(), GetExceptionInformation), its second the frame of the function.  Only a piece whose text is one
+    /// `return` of an expression over the first argument is written; another gets null (its handler is not written).  Probe runs/low/claude/leafold/sk.cpp sk1, sk2</summary>
+    static (Dict<long, string?> F, Lst<string> decl) sehfilters(rcfn.Fn fn, Obj O) {
+        var FL = new Dict<long, string?>(); var D = new Lst<string>();
+        foreach (var (si, sc) in enumerate(fn.scopes)) {
+            if (sc.target == 0) continue;
+            if (sc.filter == 1) { FL[si] = "1"; continue; }
+            FL[si] = null;
+            string ft; var sv = rclow.VOLC.Value; var (m0, f0) = (SEHMADE, SEHFAIL);
+            try { ft = start(F("0x%x", sc.filter), O); } catch (Exception) { continue; } finally { rclow.VOLC.Value = sv; (SEHMADE, SEHFAIL) = (m0, f0); }
+            var lines = ft.Split('\n').Select(l => l.Trim()).ToList();
+            int h = lines.FindIndex(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l) is not null); if (h < 0) continue;
+            var pm = re.match(@"^extern ""C"" \w+ rt_fn\(\w+ (a0)\b", lines[h]);
+            var body = lines.Skip(h + 1).Where(l => l is not ("{" or "}" or "")).ToList();
+            if (body.Count != 1 || re.match(@"^return (.+);$", body[0]) is not { } rm) continue;
+            string e = rm.g(1);
+            if (re.search(@"\b(a[1-9]|v\d+)\b", e) is not null) continue;
+            if (pm is not null) e = re.compile(@"\ba0\b").sub("((P)_exception_info())", e);
+            FL[si] = e;
+            foreach (var l in lines.Take(h)) if (l.StartsWith("extern \"C\"") && !D.Contains(l)) D.Add(l);
+        }
+        return (FL, D);
+    }
+    /// <summary>`if (x0_FUN_ed1N() == 0) { body } else { handler }` -> `__try { body } __except (f) { handler }`, f the filter of scope N: the way to the body behind `__except` that
+    /// the lifter took on a marker (rcfn sehbr, the scope table of __C_specific_handler).  A body or handler that leaves the function stands without else.  The locals written in
+    /// the body get their address-taken mark from the compiler itself (ProcessEhAliasing 1018acd0, 05.4.6).  Probes runs/low/claude/leafold/sj.cpp, sk.cpp</summary>
+    static string sehtry(string t, (Dict<long, string?> F, Lst<string> decl) fl) {
+        var L = t.Split('\n').ToList(); bool info = false;
+        // a callee of a filter piece the function declares otherwise: the filter calls it through a cast to the piece's own prototype (review 24, sz4)
+        foreach (var dl in fl.decl.ToList())
+            if (re.match(@"^extern ""C"" (.+?) (\w+)\((.*)\);$", dl) is { } dm && L.Any(l => l.StartsWith("extern") && l != dl && re.search($@"\b{dm.g(2)}\(", l) is not null)) {
+                fl.decl.Remove(dl);
+                foreach (var key in fl.F.Keys.ToList()) if (fl.F[key] is string fs) fl.F[key] = re.compile($@"\b{dm.g(2)}\(").sub($"(({dm.g(1)}(*)({dm.g(3)})){dm.g(2)})(", fs);
+            }
+        static int dd(string l) { string y = l.Trim(); return y.Count(c => c == '{') - y.Count(c => c == '}'); }
+        static bool leaves(string l) { string y = l.Trim(); return y.StartsWith("return") || y.StartsWith("goto "); }
+        for (int i = 0; i < L.Count; i++) {
+            var hm = re.match(@"^if \(((?:x\d+_)?FUN_ed1([0-9a-f])\(\)) (==|!=) 0\) \{$", L[i].Trim());
+            if (hm is null) continue;
+            string marker = hm.g(1);
+            bool eq = hm.g(3) == "==";
+            if (!fl.F.TryGet(Convert.ToInt64(hm.g(2), 16), out string? f) || f is null) { L[i] = L[i].Replace(marker, "0"); SEHFAIL = true; continue; }
+            int d = 1, mid = -1, end = -1;
+            for (int q = i + 1; q < L.Count; q++) { string y = L[q].Trim(); if (y == "} else {" && d == 1) { mid = q; continue; } d += dd(L[q]); if (d == 0) { end = q; break; } }
+            if (end < 0) { L[i] = L[i].Replace(marker, "0"); SEHFAIL = true; continue; }
+            string ind = L[i][..(L[i].Length - L[i].TrimStart().Length)];
+            List<string> body, hand; int stop;
+            if (mid >= 0) {
+                body = eq ? L.GetRange(i + 1, mid - i - 1) : L.GetRange(mid + 1, end - mid - 1);
+                hand = eq ? L.GetRange(mid + 1, end - mid - 1) : L.GetRange(i + 1, mid - i - 1);
+                stop = end;
+            } else {
+                // no else: one side leaves the function; the other is everything behind the `if` to the end of the block around it, when it leaves too and has no label
+                var inner = L.GetRange(i + 1, end - i - 1); if (inner.Count == 0 || !leaves(inner[^1])) { L[i] = L[i].Replace(marker, "0"); SEHFAIL = true; continue; }
+                int e2 = end + 1, d2 = 0;
+                for (; e2 < L.Count; e2++) { d2 += dd(L[e2]); if (d2 < 0) break; }
+                var rest = L.GetRange(end + 1, e2 - end - 1);
+                if (rest.Count == 0 || !leaves(rest[^1]) || rest.Any(l => re.match(@"^L\d+: ;$", l.Trim()) is not null)) { L[i] = L[i].Replace(marker, "0"); SEHFAIL = true; continue; }
+                (body, hand) = eq ? (inner, rest) : (rest, inner);
+                stop = e2 - 1;
+            }
+            info |= f.Contains("_exception_info");
+            // the mark FUN_ed04 stands where the body ends (the scope's end): what the printer put behind it inside the body runs behind the construct
+            var tail = new List<string>();
+            int em = -1; { int d3 = 0; for (int q = 0; q < body.Count && em < 0; q++) { if (d3 == 0 && re.match(@"^(?:x\d+_)?FUN_ed04\(\);$", body[q].Trim()) is not null) em = q; d3 += dd(body[q]); } }
+            if (em >= 0) {
+                var B2 = body.Skip(em + 1).ToList();
+                // the handler ends with the same lines (the printer copied the join into both) or leaves the function (then the join is reached from the body only)
+                bool same = hand.Count >= B2.Count && hand.Skip(hand.Count - B2.Count).Select(l => l.Trim()).SequenceEqual(B2.Select(l => l.Trim()));
+                bool gone = hand.Count > 0 && leaves(hand[^1]);
+                if (B2.Count > 0 && (same || gone)) {
+                    if (same) hand = hand.Take(hand.Count - B2.Count).ToList();
+                    (body, tail) = (body.Take(em).ToList(), B2);
+                }
+            }
+            var R = new List<string> { ind + "__try {" }; R.AddRange(body); R.Add(ind + $"}} __except ({f}) {{"); R.AddRange(hand); R.Add(ind + "}"); R.AddRange(tail); SEHMADE++;
+            L.RemoveRange(i, stop - i + 1); L.InsertRange(i, R);
+        }
+        // a mark that did not give the construct: the way to the handler is never taken; the function is read again without `__try` (rcread.start)
+        if (L.Any(l => re.search(@"(?:x\d+_)?FUN_ed1[0-9a-f]\(\)", l) is not null && re.match(@"^extern ", l.Trim()) is null)) SEHFAIL = true;
+        var O = L.Where(l => re.match(@"^extern ""C"" \w+ (?:x\d+_)?FUN_ed1[0-9a-f]\(\);$", l.Trim()) is null && re.match(@"^(?:extern ""C"" \w+ )?(?:x\d+_)?FUN_ed04\(\);$", l.Trim()) is null)
+            .Select(l => re.compile(@"(?:x\d+_)?FUN_ed1[0-9a-f]\(\)").sub("0", l)).ToList();
+        int at = O.FindIndex(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l.Trim()) is not null);
+        // a callee of a filter piece declared once: the parent's own declaration stays (review 24, sz4: two declarations of one callee)
+        static string? fname(string d) => re.search(@"\b(\w+)\(", d.Replace("extern \"C\"", "")) is { } m ? m.g(1) : null;
+        if (at >= 0) { foreach (var dl in fl.decl) if (!O.Any(l => l.StartsWith("extern") && fname(l) == fname(dl))) O.Insert(at++, dl); }
+        if ((info || O.Any(l => l.Contains("_exception_code()"))) && !O.Contains("#include <excpt.h>")) O.Insert(0, "#include <excpt.h>");
+        return string.Join("\n", O);
+    }
+
+    /// <summary>a local written in a `__try` body is treated as address-taken (ProcessEhAliasing 1018acd0, 05.4.6): the compiler stores each write of it and, where nothing
+    /// can have changed it, goes on with the register it stored from.  The handler, the filter and the __finally piece read it from the frame.  So a register variable r whose
+    /// every assignment is followed at once by `c = r;` into such a local c is c itself: r becomes c, when no other write of c (or of another r of c) stands between r's
+    /// assignment and its last read.  Only texts without loops and labels (line order is the order of execution).  Probes runs/low/claude/leafold/sk.cpp sk4, sj.cpp sj2</summary>
+    static string sehmerge(string t, Set<long> seh) {
+        var L = t.Split('\n').ToList();
+        if (L.Any(l => re.match(@"^\s*(L\d+: ;|goto )", l) is not null)) return t;
+        int fl = L.FindIndex(l => l.StartsWith("// frame ")); if (fl < 0) return t;
+        // the lines inside loops: a variable written there may come back round (review 24, sz1: a loop behind the construct kept the merge off, so the __finally read the register copy)
+        var inloop = new HashSet<int>();
+        for (int i = 0; i < L.Count; i++) {
+            if (re.match(@"^\s*(while \(.*\) \{|for \(.*\) \{|do \{)$", L[i]) is null) continue;
+            int d = 0; for (int q = i; q < L.Count; q++) { string y = L[q].Trim(); d += y.Count(c => c == '{') - y.Count(c => c == '}'); inloop.Add(q); if (d == 0) break; }
+        }
+        var C = L[fl].Cut(9).Words().Select(y => y.SplitBy(":")).Where(y => y.Count == 3 && seh.Contains(int64(y[1]))).Select(y => y[0]).ToList();
+        int b0 = L.FindIndex(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l) is not null); if (b0 < 0) return t;
+        foreach (string c in C) {
+            var copies = range(b0, L.Count).Where(i => re.match($@"^{c} = (v\d+);$", L[(int)i].Trim()) is not null).Select(i => (int)i).ToList();
+            var R = copies.Select(i => re.match($@"^{c} = (v\d+);$", L[i].Trim())!.g(1)).Distinct().ToList();
+            foreach (string r in R) {
+                var wr = re.compile($@"^{r} = (.+);$");
+                var defs = range(b0, L.Count).Where(i => re.match($@"^{r} (?:[-+*/%&|^]|<<|>>)?= ", L[(int)i].Trim()) is not null).Select(i => (int)i).ToList();
+                // each assignment of r is followed at once by `c = r;` or by `c = ` the same value (a constant the lifter put in both)
+                bool paired(int i) => i + 1 < L.Count && (L[i + 1].Trim() == $"{c} = {r};" || wr.match(L[i].Trim()) is { } m && L[i + 1].Trim() == $"{c} = {m.g(1)};" && re.search(@"\bv\d+\b|\(", m.g(1)) is null);
+                if (defs.Count == 0 || !defs.All(paired)) continue;
+                // written inside a loop, line order is not the order of execution: then c may have no write but the copies of r (so c equals r wherever r has a value; review 24, sl3)
+                var wcl = re.compile($@"^(?:{c}|{r}) (?:[-+*/%&|^]|<<|>>)?= ");
+                var wc0 = re.compile($@"^{c} (?:[-+*/%&|^]|<<|>>)?= ");
+                if (inloop.Any(i => i < L.Count && wcl.match(L[i].Trim()) is not null) &&
+                    range(b0, L.Count).Any(i => wc0.match(L[(int)i].Trim()) is not null && !defs.Contains((int)i - 1))) continue;
+                var pair = defs.Select(i => i + 1).ToHashSet();
+                var rd = re.compile($@"\b{r}\b");
+                int last = range(b0, L.Count).Where(i => rd.search(L[(int)i]) is not null && !pair.Contains((int)i)).Select(i => (int)i).DefaultIfEmpty(-1).Max();
+                // between each assignment of r and r's last read: no other write of c
+                var wc = re.compile($@"^{c} (?:[-+*/%&|^]|<<|>>)?= ");
+                bool ok = defs.All(d => range(d + 2, last + 1).All(i => wc.match(L[(int)i].Trim()) is null || pair.Contains((int)i)));
+                if (!ok) continue;
+                foreach (int i in pair.OrderByDescending(i => i)) L.RemoveAt(i);
+                for (int i = b0 + 1; i < L.Count; i++) L[i] = rd.sub(c, L[i]);
+                L = L.Where((l, i) => !(i > b0 && (l.Trim() == $"{c} = {c};" || re.match($@"^(?!return\b)\w+ {c};$", l.Trim()) is not null && L.FindIndex(b0, x => re.match($@"^(?!return\b)\w+ {c};$", x.Trim()) is not null) != i))).ToList();
+            }
+        }
+        return string.Join("\n", L);
+    }
+    /// <summary>`FUN_ed01(); A FUN_ed2N(); B FUN_ed03();` at one depth -> `__try { A } __finally { B }`: B is the inline copy of scope N's __finally body (rcfn.fincopy), or, where
+    /// the piece of scope N can be read in the function's terms, the piece's own body (the compiler leaves it whole there; the inline copy lost what it found dead in place).  A short
+    /// copy (FUN_ed3N) needs the piece.  Marks that do not pair: the function is read again without the constructs.  Probes runs/low/claude/leafold/sj.cpp sj2, review24 sr4, sr5</summary>
+    static string sehfin(string t, rcfn.Fn fn, Obj O) {
+        var L = t.Split('\n').ToList();
+        static (int kind, int si, bool whole) mk(string l) {
+            string y = l.Trim();
+            if (re.match(@"^(?:x\d+_)?FUN_ed0([13])\(\);$", y) is { } m) return (int.Parse(m.g(1)), -1, true);
+            if (re.match(@"^(?:x\d+_)?FUN_ed([23])([0-9a-f])\(\);$", y) is { } m2) return (2, Convert.ToInt32(m2.g(2), 16), m2.g(1) == "2");
+            if (re.match(@"^(?:x\d+_)?FUN_ed4([0-9a-f])\(\);$", y) is { } m4) return (5, Convert.ToInt32(m4.g(1), 16), false);          // an empty copy: start and end
+            return (0, -1, true);
+        }
+        static int dd(string l) { string y = l.Trim(); int d = y.Count(c => c == '{') - y.Count(c => c == '}'); return d; }
+        for (int i = 0; i < L.Count; i++) {
+            if (mk(L[i]).kind != 1) continue;
+            int j = -1, k = -1, d = 0; bool ok = true;
+            for (int q = i + 1; q < L.Count && ok; q++) {
+                var c = mk(L[q]);
+                if (c.kind == 1) break;
+                if (c.kind == 2 && j < 0) { if (d != 0) ok = false; j = q; continue; }
+                if (c.kind == 5 && j < 0) { if (d != 0) ok = false; j = k = q; break; }
+                if (c.kind == 3 && j >= 0) { if (d != 0) ok = false; k = q; break; }
+                d += dd(L[q]); if (d < 0) ok = false;
+            }
+            if (!ok || j < 0 || k < 0) { SEHFAIL = true; continue; }
+            var (_, si, whole) = mk(L[j]);
+            // the inline copy when it is whole (it also carries what the function goes on with, e.g. the value a last call leaves in rax: review24 sf9), else the piece's own body
+            var piece = !whole && si >= 0 && si < fn.scopes.Count ? finbody(fn, fn.scopes[si].filter, L, O) : null;
+            if (piece is null && !whole) { SEHFAIL = true; continue; }
+            string ind = L[i][..(L[i].Length - L[i].TrimStart().Length)];
+            if (j == k) { L.Insert(k + 1, ind + "}"); k++; }
+            (L[i], L[j], L[k]) = (ind + "__try {", ind + "} __finally {", ind + "}"); SEHMADE++;
+            if (piece is not null) { L.RemoveRange(j + 1, k - j - 1); L.InsertRange(j + 1, piece.Value.body); foreach (var dl in piece.Value.decl) { int at = L.FindIndex(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l.Trim()) is not null); if (at >= 0) L.Insert(at, dl); } }
+        }
+        return string.Join("\n", L.Where(l => mk(l).kind == 0 && re.match(@"^extern ""C"" \w+ (?:x\d+_)?FUN_ed(?:0[0-3]|[234][0-9a-f])\(\);$", l.Trim()) is null));
+    }
+    /// <summary>the body of a __finally piece in the terms of the function: the piece reads the function's locals through its second argument, the frame (rbp = rdx, the
+    /// function's stack pointer behind its prologue): `*(T*)(a1 + D)` is the local at D - frame, named by the function's frame comment, or the home of a parameter.  Null when a
+    /// read has no name, the piece has locals of its own, labels, or reads its first argument (whether the exit was abnormal)</summary>
+    static (List<string> body, List<string> decl)? finbody(rcfn.Fn fn, long piece, List<string> P, Obj O) {
+        string ft; var sv = rclow.VOLC.Value; var (m0, f0) = (SEHMADE, SEHFAIL);
+        try { ft = start(F("0x%x", piece), O); } catch (Exception) { return null; } finally { rclow.VOLC.Value = sv; (SEHMADE, SEHFAIL) = (m0, f0); }
+        var lines = ft.Split('\n').Select(l => l.Trim()).ToList();
+        int h = lines.FindIndex(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l) is not null); if (h < 0) return null;
+        var body = lines.Skip(h + 1).Where(l => l is not ("{" or "}" or "")).ToList();
+        if (body.Any(l => re.match(@"^\w[\w ]*\*? v\d+;$", l) is not null && !l.StartsWith("return") || re.match(@"^(L\d+: ;|goto )", l) is not null || re.search(@"\ba0\b", l) is not null)) return null;
+        // the function's names for its frame
+        int fl = P.FindIndex(l => l.StartsWith("// frame ")); var names = new Dictionary<long, (string n, long z)>();
+        if (fl >= 0) foreach (var y in P[fl].Cut(9).Words().Select(y => y.SplitBy(":")).Where(y => y.Count == 3)) names[int64(y[1])] = (y[0], int64(y[2]));
+        var decls = new Dictionary<string, string>(); foreach (var l in P) if (re.match(@"^\s*(\w+) (v\d+|a\d+);$", l) is { } dm) decls[dm.g(2)] = dm.g(1);
+        var sig = P.FirstOrDefault(l => re.match(@"^extern ""C"" \w+ rt_fn\(", l.Trim()) is not null) ?? "";
+        foreach (var pm in re.finditer(@"(\w+) (a\d+)\b", sig)) decls[pm.g(2)] = pm.g(1);
+        var SZ = rcalt.SIZE; bool bad = false;
+        string map(System.Text.RegularExpressions.Match m) {
+            string T = m.Groups[1].Value; long D = m.Groups[3].Success ? (m.Groups[2].Value == "-" ? -1 : 1) * long.Parse(m.Groups[3].Value) : 0, so = D - fn.frame;
+            if (!SZ.TryGet(T, out long z)) { bad = true; return m.Value; }
+            if (names.TryGetValue(so, out var nm) && nm.z == z && decls.TryGetValue(nm.n, out var dt) && SZ.TryGet(dt, out long dz) && dz == z) return nm.n;
+            if (so is 8 or 16 or 24 or 32 && decls.TryGetValue($"a{(so - 8) / 8}", out var at) && SZ.TryGet(at, out long az) && az == z) return $"a{(so - 8) / 8}";
+            bad = true; return m.Value;
+        }
+        var rx = new System.Text.RegularExpressions.Regex(@"\*\((\w+)\*\)\(\(s8\)a1(?: ([+-]) (\d+)i64)?\)");
+        var B = body.Select(l => rx.Replace(l, new System.Text.RegularExpressions.MatchEvaluator(map))).ToList();
+        if (bad || B.Any(l => re.search(@"\ba1\b", l) is not null)) return null;
+        // the piece returns what its last call gave back: that value is nobody's
+        if (B.Count > 0 && re.match(@"^return (.+);$", B[^1]) is { } rm) B[^1] = re.search(@"^[\w(][^=]*\(.*\)$", rm.g(1)) is not null ? rm.g(1) + ";" : "";
+        if (B.Any(l => l.StartsWith("return"))) return null;
+        B = B.Where(l => l != "").ToList();
+        var D2 = lines.Take(h).Where(l => l.StartsWith("extern \"C\"")).ToList();
+        var decl = new List<string>();
+        foreach (var dl in D2) {
+            if (re.match(@"^extern ""C"" (.+?) (\w+)\((.*)\);$", dl) is not { } dm2) continue;
+            var other = P.FirstOrDefault(l => l.StartsWith("extern") && re.search($@"\b{dm2.g(2)}\(", l) is not null);
+            if (other is null) decl.Add(dl);
+            else if (other.Trim() != dl) B = B.Select(l => re.compile($@"\b{dm2.g(2)}\(").sub($"(({dm2.g(1)}(*)({dm2.g(3)})){dm2.g(2)})(", l)).ToList();
+        }
+        return (B, decl);
+    }
+
     public static string made(string addr, Dict<string, string> q, Dict<string, Lst<string>> A, rclow.Lift L0, Obj? opts = null) {
         Obj O = opts ?? new();
         var p = new Obj(q.Items.Where(x => x.v is not (null or "")).Select(x => (x.k, (Val)x.v)));
@@ -1768,9 +1984,12 @@ public static partial class rcread {
         if (van != "0" && on(rckeep.empty(L.fn))) t = rckeep.objects(new Src(t), DEF, CALL, block, opens, simple, int64(van)).text();
         if (L.wides != 0) t = rckeep.truth(t, L.opts.Get("ret4") != "0");
         if (O.Get("iv") != "0" && t.Contains(" * ")) t = rckeep.product(new Src(t)).text();
+        if (re.search(@"FUN_ed1[0-9a-f]\(\)", t) is not null) t = sehtry(t, sehfilters(L.fn, O));        // `__try` (RC_SEH=0: off): the marker branch becomes __try / __except
+        if (t.Contains("FUN_ed01()")) t = sehfin(t, L.fn, O);                                                          // `__try` (RC_SEH=0: off): the marks become __try / __finally
+        if (L.seh.Count > 0 && t.Contains("__try {")) t = sehmerge(t, L.seh);                                // `__try` locals: one variable with the registers that copy into them
         if (O.Get("lkr") != "0" && L.opts.Get("lk") != "0") { var s1 = new Src(t); var s2 = rcalt.likeread(s1); if (!ReferenceEquals(s1, s2)) t = s2.text(); }      // an element read again where the bytes keep a sum of its multiples apart (row 08)
         if (p.Get("ended") != "0" && any(L.fn.blocks, b => b.term == "tail") && TAKEN.Has(t)) t = ended(new Src(t), p.Get("inner") != "0", O.Get("ends1") != "0").text();
-        if (p.Get("fork") != "0" && env("RCOBJ_fork") != "0") {
+        if (p.Get("fork") != "0" && env("RCOBJ_fork") != "0" && !t.Contains("__try {")) {          // its rewrite of the blocks does not know `__try` (review 24, sr14: braces lost)
             long n = rcjoin.diamonds(L.fn);
             if (n != 0) t = rcjoin.both(t, n);
         }
@@ -1816,12 +2035,20 @@ public static partial class rcread {
 
     /// <summary>the text the reader begins with, before anything is compiled: every open point at its first value</summary>
     // rcread.py:1526
+    /// <summary>a `__try` construct of the text could not be written (a mark left over, marks that do not pair): rcread.start reads the function again without them (rcfn.Fn.SEHOFF)</summary>
+    [ThreadStatic] public static bool SEHFAIL;
+    /// <summary>`__try` constructs written into the text; fewer than the scope table has: read again without them (a construct left out changes what the exception does; review 24, sz6)</summary>
+    [ThreadStatic] public static int SEHMADE;
     public static string start(string addr, Obj? opts = null) {
         addr = rceh.owner(addr);                              // a cleanup or catch piece is written by its parent's text
         var o = opts is null ? new Obj() : new Obj(opts.Items);
+        SEHFAIL = false; SEHMADE = 0;
         var L0 = new rclow.Lift(addr, o);
         var A = rclow.axes(L0);
         string text = rccallee.named(made(addr, dict(A.Items.Where(x => !o.Has(x.k)).Select(x => (x.k, x.v[0]))), A, L0, o));
+        if (rcfn.Fn.SEHON && L0.fn.scopes.Count > 0 && SEHMADE < L0.fn.scopes.Count) SEHFAIL = true;
+        if (SEHFAIL && rcfn.Fn.SEHON) { SEHFAIL = false; rcfn.Fn.SEHOFF = true; try { return start(addr, opts); } finally { rcfn.Fn.SEHOFF = false; } }
+        SEHFAIL = false;
         return TAILCLOSE && L0.tailcall() ? tailclosed(text) : text;
     }
     /// <summary>RC_TAILCLOSE=1: the last call became a jump, so no object of the frame was in its memory sets (LoCheckCallRetToJmp 1016cfe0, ch20 20.45 step 3): the

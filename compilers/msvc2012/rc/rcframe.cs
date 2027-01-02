@@ -97,6 +97,9 @@ the alignment of that one), and the order of the offsets says which cells cannot
             foreach (var (i, c) in enumerate(A))
                 if (c.classes == 3 || (c.widths & c.widths - 1) != 0 || i > 0 && A[i - 1].off + A[i - 1].w > c.off || i + 1 < A.Count && c.off + c.w > A[i + 1].off) c.hold = false;
         long end = max(list(A.Select(c => c.off + max(c.w, 1))) + [0]);
+        // the security cookie takes the next place behind the locals StackPacking laid out (StkAllocateSecurityCookie 10091ff0 through allotemp 10047e30: aligned to its own 8 bytes only, 18.5),
+        // so the local area ends at the cookie; the frame's rounding to 16 bytes lies above the cookie.  Option ckarea: "0" off.  Probe runs/low/claude/leafold/gs1.cpp b4
+        if (on(s) && L.fn.cookiecell == min(s) && L.opts.Get("ckarea") != "0") return (floor, top, A);
         return (floor, fdiv(top, 16) * 16 >= end ? fdiv(top, 16) * 16 : top, A);    // the local area is a multiple of 16 bytes
     }
 

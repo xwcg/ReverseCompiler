@@ -202,6 +202,22 @@ public static partial class rcpe {
     public static readonly Set<string> NOALIAS = ["free", "malloc", "calloc", "realloc", "_recalloc", "_aligned_free", "_aligned_malloc", "_aligned_offset_malloc", "_aligned_offset_realloc",
         "_aligned_offset_recalloc", "_aligned_realloc", "_aligned_recalloc"];
 
+    static (object im, Set<long> S)? _SEH;
+    /// <summary>where this program has __C_specific_handler (and its /GS form __GSHandlerCheck_SEH), the handler of functions with `__try`: the debug file's names, the import slots and the linker's thunks through them</summary>
+    public static Set<long> sehhandlers() {
+        var im = image(); if (_SEH is { } t && ReferenceEquals(t.im, im)) return t.S;
+        var S = new Set<long>(); var names = new[] { "__C_specific_handler", "__GSHandlerCheck_SEH" };
+        if (EXT is not null) foreach (string n in names) { foreach (var (x, m) in EXT.stubs.Items) if (m == n) S.Add(x); if (EXT.symbols.TryGet(n, out long y)) S.Add(y); }
+        var slots = imports().Items.Where(q => names.Contains(q.Item2)).Select(q => q.Item1).ToList(); foreach (var sl in slots) S.Add(sl);
+        if (slots.Count > 0) {
+            var b = im.b;
+            foreach (var (_, rva, vsz, raw, rsz) in im.secs.Where(q => q.Item1.StartsWith(".text")))
+                for (long i = 0; i + 6 <= Math.Min(vsz, rsz); i++)
+                    if (b.U8(raw + i) == 0xff && b.U8(raw + i + 1) == 0x25 && slots.Contains(im.@base + rva + i + 6 + unchecked((int)b.U32(raw + i + 2)))) S.Add(im.@base + rva + i);
+        }
+        _SEH = (im, S); return S;
+    }
+
     static (object im, Dict<long, string> D)? _SJ;
     /// <summary>where this program has `_setjmp` / `_setjmpex` (the front end's intrinsics 0xdb, 0x11e: 05.4.9), address -> name: the function by the debug file's name, the import slots of that name,
     /// and the linker's thunks `jmp [slot]` through them (review 22: the game's nine setjmp calls go through such a thunk)</summary>

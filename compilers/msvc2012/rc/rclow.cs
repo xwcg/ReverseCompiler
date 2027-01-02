@@ -1318,6 +1318,8 @@ public static partial class rclow {
         public void frames() {
             long first = fn.blocks[0].idx;
             var IN = new Dict<long, Dict<string, long>> { [first] = new() }; Lst<long> work = [first]; fr = new();
+            // blocks without a way from the entry (the body behind `__except`, reached from the exception dispatch): roots with nothing known of the frame registers
+            foreach (var rb in fn.blocks) if (rb.idx != first && rb.pred.Count == 0 && !IN.Has(rb.idx)) { IN[rb.idx] = new(); work.Add(rb.idx); }
             while (Py.on(work)) {
                 long i = work.Pop();
                 var st = IN[i].Copy();
@@ -1579,6 +1581,35 @@ public static partial class rclow {
         /// front of it are arguments as well.  In a function with exception states nothing is scheduled (Schedule 100bf7e0): there the
         /// arguments are set right in front of the call, and a store with another store behind it is the flag of a built result</summary>
         // rclow.py:1206
+        /// <summary>a local written in a `__try` body is treated as address-taken (ProcessEhAliasing 1018acd0, 05.4.6): each write of it goes to the frame, also where nothing in the
+        /// function reads it again (the __finally piece or the filter reads it through the frame).  A store to a cell above the callees' home area inside the body, the block behind
+        /// `__except` or the copy of the __finally body is such a local, not an argument of the next call.  RC_SEH; probe runs/low/claude/leafold/sj.cpp</summary>
+        /// <summary>does block b read rax (eax) before anything in it writes rax?</summary>
+        bool axfirst(rcfn.Block b) {
+            static bool ax(string? r) => r is not null && rcfn.full(r) == "rax";
+            foreach (var k in range(b.start, b.end)) {
+                var x = ins[k]; if (x.mn == "nop") continue;
+                int from = x.mn is "cmp" or "test" or "push" || x.ops.Count > 0 && x.ops[0].k == "m" ? 0 : 1;
+                if (x.ops.Skip(from).Any(o => o.k == "r" && ax(o.reg)) || x.ops.Any(o => o.k == "m" && (ax(o.@base) || ax(o.index)))) return true;
+                if (written(x).Contains("rax")) return false;
+            }
+            return false;
+        }
+        public Set<long> seh = [];
+        public Set<long> sehcells() {
+            var S = new Set<long>();
+            if (!rcfn.Fn.SEHON || fn.scopes.Count == 0) return S;
+            var R = new Lst<(long, long)>();
+            foreach (var sc in fn.scopes) if ((sc.target != 0 && fn.sehbr.Count > 0 || fn.sehmark.Count > 0) && fn.at.TryGet(sc.begin, out long qb) && fn.at.TryGet(sc.end, out long qe)) R.Add((qb, qe));
+            foreach (var i in fn.sehmark.Keys.ToList()) if (fn.sehmark[i].Any(q => q >= 0x20)) R.Add((i, fn.sehmark.Keys.Where(q => fn.sehmark[q].Contains(3) && q > i).DefaultIfEmpty(i).Min()));
+            foreach (var h in fn.sehbr.Values) if (fn.blocks.FirstOrDefault(q => q.idx == h) is { } hb) R.Add((hb.start, hb.end));
+            foreach (var (lo, hi) in R)
+                foreach (var k in range(lo, hi)) {
+                    var x = ins[k];
+                    if (x.mn == "mov" && x.ops.Count == 2 && x.ops[0].k == "m" && x.ops[0].index is null && x.ops[0].@base == "rsp" && x.ops[0].disp >= 0x20 && soff(x.ops[0], k) is long so) S.Add(so);
+                }
+            return S;
+        }
         public void outgoing() {
             lowest = 0;
             long top = 0; var W = new Dict<long, (long, (long, long))>();             // lowest place read or pointed to; instruction -> (place, type)
@@ -1595,6 +1626,7 @@ public static partial class rclow {
                 }
 
             if (fn.eh is not null && fn.eh.frame_reg == 0) top = min(top, fn.eh.help - rceh.depth(fn.va));         // the state word is a local too
+            seh = sehcells(); foreach (var c in seh) top = min(top, c);                                              // locals written in a `__try` body
             lowest = top;
             // what the last instructions `hit` accepts are on the ways to k, back to the call before; None: a way without one
             Lst<H>? last<H>(long k, Func<long, H?> hit) where H : struct {
@@ -1728,9 +1760,13 @@ public static partial class rclow {
             volcells = []; var rmw = new Set<long>();
             // not next to setjmp: its frame object keeps the locals already (review 23, vj.cpp j4: a flagged cell there lost the object and forwarded values from before the setjmp)
             bool sjmp = rcpe.setjmps() is { Count: > 0 } SJ && ins.Any(y => y.mn == "call" && y.ops.Count == 1 && (y.ops[0].k == "i" ? SJ.Has(y.ops[0].val) : y.ops[0].target is long yt && SJ.Has(yt)));
+            // a `__try` body begins a block of its own (rcfn: the mark's way to the handler); what its block in front held goes on into it (RC_SEH=0: off)
+            var sehstarts = new Set<long>(fn.scopes.Select(q => fn.at.TryGet(q.begin, out long qb) ? qb : -1L));
+            var carry = new Dictionary<(long, long), string>(); long carryend = -1;
             if (opts.Get("vlo") != "0" && !sjmp)
-                foreach (var b in fn.blocks) {
-                    var held = new Dictionary<(long, long), string>();
+                foreach (var b in fn.blocks.OrderBy(q => q.start)) {
+                    var held = b.start == carryend && sehstarts.Contains(b.start) ? carry : new Dictionary<(long, long), string>();
+                    (carry, carryend) = (held, b.end);
                     foreach (var k in range(b.start, b.end)) {
                         var x = ins[k];
                         // plain `mov` loads into another register only: the same register, movsx/movzx/movss/movsd counted as well gave 11 further of 22 changed big functions (review 23's widening, withdrawn)
@@ -1758,7 +1794,31 @@ public static partial class rclow {
                 foreach (var c in rmw) volcells.Add(c);
             if (Environment.GetEnvironmentVariable("RC_VLOHELD") == "0") volcells = volcells.Where(c => rmw.Has(c)).ToSet();
             foreach (var c in volcells) esc.Add(c);
+            // a local wanted behind a setjmp counts as address-taken (GetFuncSetjmpInterf 101a59b0, 05.4.9 step 5): the setjmp writes it and every call it can reach reads it, so each
+            // write before such a call is stored and each read behind the setjmp loads it.  A frame cell above the callees' home area that the function loads is such a local (with the
+            // setjmp's frame argument dropped, RC_SJMP=1; option sjloc "0" off).  Spill slots look the same: not told apart.  Probe runs/low/claude/leafold/sj.cpp sj3
+            if (sjmp && Environment.GetEnvironmentVariable("RC_SJMP") == "1" && opts.Get("sjloc") != "0")
+                foreach (var k in range(ins.Count)) {
+                    var x = ins[(int)k];
+                    if (x.mn == "mov" && x.ops.Count == 2 && x.ops[1].k == "m" && x.ops[1].index is null && x.ops[1].@base == "rsp" && x.ops[1].disp >= 0x20 && blk.Has(k) && soff(x.ops[1], k) is long lo && lo < 0 && !pushed.Contains(lo)) esc.Add(lo);     // locals only, not the homes of parameters
+                }
             VOLC.Value = volcells;
+            // the body behind `__except` is entered from every call of the `__try` body, but later passes of the lifter see only the way in front of the body (the printed if/else): a local
+            // stored in the body and loaded in the handler is read from memory there (an object of the frame), so no value from in front of the body is taken for it (RC_SEH;
+            // runs/low/review23/vj.cpp t3, vv.cpp t1 returned the value from in front of the body)
+            if (rcfn.Fn.SEHON && fn.sehbr.Count > 0) {
+                var bys = fn.blocks.ToDict(q => q.idx, q => q);
+                Set<long> reach(long from, long stop) { var S = new Set<long>(); var W = new Lst<long> { from }; while (W.Count > 0) { long i = W.Pop(); if (i == stop || S.Has(i) || !bys.Has(i)) continue; S.Add(i); foreach (long t in bys[i].succ) W.Add(t); } return S; }
+                foreach (var (p, tb) in fn.sehbr.Items) {
+                    if (!fn.sehsi.TryGet(p, out long si) || si >= fn.scopes.Count || !fn.at.TryGet(fn.scopes[(int)si].begin, out long qb) || !fn.at.TryGet(fn.scopes[(int)si].end, out long qe)) continue;
+                    long bb = bys[p].succ.FirstOrDefault(t => t != tb, -1); if (bb < 0) continue;
+                    var hand = reach(tb, -1) - reach(bb, tb);
+                    var inbody = new Set<long>();
+                    foreach (var k in range(qb, qe)) if (ins[(int)k] is { mn: "mov" or "inc" or "dec" or "add" or "sub" } x && x.ops.Count >= 1 && x.ops[0].k == "m" && x.ops[0].index is null && x.ops[0].@base == "rsp" && x.ops[0].disp >= 0x20 && soff(x.ops[0], k) is long so) inbody.Add(so);
+                    foreach (long hi in hand) foreach (var k in range(bys[hi].start, bys[hi].end))
+                        if (ins[(int)k] is { } x && x.ops.Count == 2 && x.ops[1].k == "m" && x.ops[1].index is null && x.mn != "lea" && soff(x.ops[1], k) is long lo && inbody.Contains(lo)) esc.Add(lo);
+                }
+            }
             var stacked = new Dict<long, Set<(long, long)?>>(@params.Where(q => q.Item1.IsTup && q.Item2 is null).Select(q => ((long)q.Item1[1], new Set<(long, long)?>())));
             foreach (var b in fn.blocks) {
                 dirty = had[b.idx].Copy();
@@ -2366,6 +2426,10 @@ public static partial class rclow {
                 (long, bool)? over = cross.Opt(b.idx);
                 if (over is not null && K.Contains(over.Value.Item1) && K[-1] == b.end - 1) K.Remove(over.Value.Item1);
                 else over = null;
+                // `__try { } __finally { }` (RC_SEH=0: off): marks FUN_ed01 (body), FUN_ed02 (copy of the __finally body), FUN_ed03 (behind it); rcread.sehfin writes the construct
+                if ((b.start == b.end ? fn.emark.Get(b.idx) : fn.sehmark.Get(b.start)) is { } sms) foreach (long sm in sms) S.Add(new St("eff", default, new N("call", null, (0, 8), new Call(0xed00 + sm, -1, [], 0)), b.start));
+                // the body behind `__except` gets the exception's code in eax from the dispatcher: a read of it before any write there is `_exception_code()` (GetExceptionCode; review 24, sa4)
+                if (rcfn.Fn.SEHON && fn.sehbr.Values.Contains(b.idx) && axfirst(b)) wr("rax", 4, new N("in", [], (2, 4), "_exception_code"), b.start);
                 foreach (var k in fn.eh is null ? moved(K) : K) {
                     if (folded.Contains(k)) continue;
                     if (marks.Has(k)) S.Add(new St("eff", default, new N("call", null, (0, 8), new Call(0xe001 + marks[k], -1, [], 0)), k));
@@ -2390,7 +2454,9 @@ public static partial class rclow {
                     }
                     step(ins[k], k, b);
                 }
-                if (pads.Has(b.idx) && over is null) S.Add(new St("eff", default, new N("call", null, (0, 8), new Call(0xec00, -1, [], 0)), b.end - 1));      // FUN_ec00(): a loop that never runs (rcread.deadloop)
+                if (pads.Has(b.idx) && over is null) S.Add(new St("eff", default, new N("call", null, (0, 8), new Call(0xec00, -1, [], 0)), b.end - 1));
+                // `__try` (RC_SEH=0: off): the way to the body behind `__except`, taken on the marker FUN_ed1N() (N: the scope's number) (the text step makes it __try / __except)
+                if (fn.sehbr.TryGet(b.idx, out long sehh)) S.Add(new St("br", default, new N("cmp", [new N("call", null, (1, 4), new Call(0xed10 + fn.sehsi[b.idx], -1, [], 0)), C(0, 4)], (1, 4), 2), b.end - 1, sehh));      // FUN_ec00(): a loop that never runs (rcread.deadloop)
                 end[b.idx] = q.id;
                 if (over is not null) { }
                 else if (b.term is "fall" or "jcc" && Py.on(b.succ)) q.next = b.succ[-1];

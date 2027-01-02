@@ -191,7 +191,7 @@ public static partial class rclow {
                     }
                     if (handed(s, q, n)) { hands += 1; continue; }
                     if (latecall(s, q, n)) continue;
-                    if (twob.Has(s.dw) || unfolded(s, q, n) || aliased(s, q) || twicein(s.e!, q, n)) continue;
+                    if (twob.Has(s.dw) || unfolded(s, q, n) || aliased(s, q) || twicein(s.e!, q, n) || joinsterms(s, q, n)) continue;
                     if (walled(i, p - 1, j.Value, n)) {
                         walls += 1;
                         continue;
@@ -396,6 +396,24 @@ public static partial class rclow {
             if (m is null || m.a[1] is not null) return false;
             unf.Add(s.dw);
             return true;
+        }
+        /// <summary>how many values joinsterms() kept as statements of their own</summary>
+        public long fvars;
+        /// <summary>FactVar 100aec40 (Factoring 100ae870; proved in model/Expr.cs vars) joins the multiples of one leaf inside one expression tree: `(s - x) + x` is s, `(s + x) - x` is s.  The bytes keep
+        /// the two operations apart, so the value was a variable of the source (a statement of its own: GoptCopyPropagation 1005aca0 keeps named variables, 10.50.2), not a part of its reader's
+        /// expression.  Only sums and differences of whole numbers whose other term is the same value as a term of the reader's sum.  Option fvar: "1" on; off by default: on all probes 0 nearer, 4 further
+        /// (review20/o.cpp o5 134 B 33 -> 38, o6 121 B 26 -> 34), the game's 400 big and 1,500 small functions unchanged, e1 still 3 rows (2 January 2027).  Probe runs/low/claude/leafold/ss.cpp e1</summary>
+        public bool joinsterms(St s, St q, N n) {
+            if (opts.Get("fvar") != "1" || s.e is not { op: "b" } d || d.i is not (ADD or SUB) || d.T.c is 5 or >= 12 or 6) return false;
+            var par = q.nodes().FirstOrDefault(m => m.op == "b" && m.i is ADD or SUB && (ReferenceEquals(m.a[0], n) || ReferenceEquals(m.a[1], n)));
+            if (par is null) return false;
+            var other = ReferenceEquals(par.a[0], n) ? par.a[1] : par.a[0];
+            if (other is null || other.op == "c" || any(other.walk(), o => o.op is "call" or "in")) return false;
+            // only where the two operations cancel the term: `(a - x) + x` or `(a + x) - x`.  `x + (x + x)` is the compiler's own expansion of `x * 3` (Mul2Shift 1004dc70), no variable
+            // of the source (review20/o.cpp o5, o6 got further when any repeated term counted)
+            if (d.i == SUB && par.i == ADD) return d.a[1] is { } t1 && t1.op != "c" && alike(t1, other) && ++fvars > 0;
+            if (d.i == ADD && par.i == SUB && ReferenceEquals(par.a[0], n)) return new[] { d.a[0], d.a[1] }.Any(t => t is not null && t.op != "c" && alike(t, other)) && ++fvars > 0;
+            return false;
         }
         /// <summary>{instruction: size} of the stores `mov [m],r` of a zero made by `xor r,r` that would hold the constant themselves:
         /// CmdIdentifyImmedCandidates 10067bc0 takes the constants of operations of 4 and 8 bytes only, and a register pays from two

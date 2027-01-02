@@ -1217,9 +1217,10 @@ public static partial class rclow {
             Set<Def> U = [UND];
 
             var carried = new HashSet<Def>();                   // definitions in scratch registers that a call of a function of this binary left standing
-            Dict<Val, Set<Def>> run(Blk b, Dict<Val, Set<Def>> st, bool rec) {
+            Dict<Val, Set<Def>> run(Blk b, Dict<Val, Set<Def>> st, bool rec, List<Dict<Val, Set<Def>>>? snaps = null) {
                 var via = new Dictionary<string, long>();       // scratch registers a call of a function of this binary left standing, by its target
                 foreach (var s in b.S) {
+                    if (snaps is not null && s.kind == "def" && (s.e!.op == "call" || calls(s.e))) snaps.Add(st.Copy());      // what a call that raises an exception leaves
                     if (rec)
                         foreach (var n in s.nodes())
                             if (n.op == "r") { n.d = st.Get(n.x, U); if (n.x.IsStr && via.TryGetValue((string)n.x, out long vt) && !n.d.Has(UND)) rcfn.knownby(fn.va, vt); }
@@ -1248,22 +1249,31 @@ public static partial class rclow {
             long first = order[0];
             Dict<long, Dict<Val, Set<Def>>> IN = new() { [first] = ent };
             Lst<long> work = [first];
+            // the body behind `__except` is entered from every call of the `__try` body (an exception), not only from the way in front of the body the lifter gave it (rcfn sehbr):
+            // what the body's blocks hold at their start, at each call and at their end reaches it as well (RC_SEH; runs/low/review23/vj.cpp t3, vv.cpp t1)
+            var exc = new Dict<long, Lst<long>>();
+            foreach (var (p, tb) in fn.sehbr.Items)
+                if (fn.sehsi.TryGet(p, out long si) && si < fn.scopes.Count && fn.at.TryGet(fn.scopes[(int)si].begin, out long qb) && fn.at.TryGet(fn.scopes[(int)si].end, out long qe))
+                    foreach (var fb in fn.blocks) if (qb <= fb.start && fb.start < qe && B.Has(fb.idx) && B.Has(tb)) exc.SetDefault(fb.idx, () => []).Add(tb);
+            void flow(long s, Dict<Val, Set<Def>> st) {
+                Dict<Val, Set<Def>> m;
+                if (!IN.Has(s)) m = st.Copy();
+                else {
+                    var o = IN[s];
+                    m = new();
+                    foreach (var l in set(o.Keys) | set(st.Keys)) m[l] = o.Get(l, U) | st.Get(l, U);
+                }
+                if (m != IN.Get(s)) {
+                    IN[s] = m;
+                    if (!work.Contains(s)) work.Add(s);
+                }
+            }
             while (Py.on(work)) {
                 long i = work.Pop();
-                var st = run(B[i], IN[i].Copy(), false);
-                foreach (long s in B[i].succ) {
-                    Dict<Val, Set<Def>> m;
-                    if (!IN.Has(s)) m = st.Copy();
-                    else {
-                        var o = IN[s];
-                        m = new();
-                        foreach (var l in set(o.Keys) | set(st.Keys)) m[l] = o.Get(l, U) | st.Get(l, U);
-                    }
-                    if (m != IN.Get(s)) {
-                        IN[s] = m;
-                        if (!work.Contains(s)) work.Add(s);
-                    }
-                }
+                var snaps = exc.Has(i) ? new List<Dict<Val, Set<Def>>> { IN[i].Copy() } : null;
+                var st = run(B[i], IN[i].Copy(), false, snaps);
+                foreach (long s in B[i].succ) flow(s, st);
+                if (snaps is not null) { snaps.Add(st); foreach (long h in exc[i]) foreach (var sn in snaps) flow(h, sn); }
             }
             foreach (long i in order) run(B[i], IN.Has(i) ? IN[i].Copy() : new(), true);
             // partial writes read back wider: the rest of the register was cleared before
@@ -2117,7 +2127,9 @@ public static partial class rclow {
                     // GdfRemoveDeadStores 1009ea20 takes a dead store to a local away unless its address was taken: one that is still there and is not read
                     // belongs to the object in front of it whose address is used (KEEPS: switch for this part)
                     long n = fdiv(ins[s.k].ops[0].w, 8), at = (long)loc[1]; bool again = KEEPS && wonly.Has(at) && objs.Get(at) == n;
-                    if (!again && KEEPS && at < 8 && inobj(at) is null) {
+                    // a local written in a `__try` body keeps every store (ProcessEhAliasing 1018acd0, 05.4.6: treated as address-taken): a local of its own (RC_SEH=0: off)
+                    if (seh.Contains(at) && !again && (inobj(at) is null || inobj(at) == at && objs.Get(at) == n)) { if (inobj(at) is null) (objs[at], acc[at]) = (n, [n]); }
+                    else if (!again && KEEPS && at < 8 && inobj(at) is null) {
                         if (next(sorted(objs.Keys, e => -e).Where(e => e < at), long.MinValue) is not (> long.MinValue and var e0) || fn.eh is not null || at != -fdiv(-(e0 + objs[e0]), n) * n || any(acc, a => a != at && e0 + objs[e0] <= a && a < at + n)) continue;
                         objs[e0] = at + n - e0;
                     }
@@ -2127,7 +2139,7 @@ public static partial class rclow {
                     }
                     (s.kind, s.d) = ("store", Val.Of(new N("m", [null, null], (0, n), new Mem(0, 0, null, at))));
                     if (s.e!.T.n != n) s.e = cv((s.e.T.c, n), s.e);
-                    if (inobj(at) == at) wonly.Add(at);
+                    if (inobj(at) == at && !seh.Contains(at)) wonly.Add(at);          // a `__try` local is not volatile: its stores stay because the compiler treats it as address-taken
                 }
             scan();
         }

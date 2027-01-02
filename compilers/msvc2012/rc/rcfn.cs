@@ -284,6 +284,68 @@ public static partial class rcfn {
         /// <summary>address -> index of the instruction</summary>
         public Dict<long, long> at;
         public rcpe.Unwind unwind;
+        /// <summary>the `__try` blocks of a function whose handler is __C_specific_handler: (first, behind the last instruction of the body, filter: 1, a filter piece or the
+        /// __finally piece, the place behind __except or 0 for __finally), from the scope table behind the unwind record (the layout rctab.cs compares).  Read only; not printed yet</summary>
+        public Lst<(long begin, long end, long filter, long target)> scopes = [];
+        /// <summary>block in front of a `__try` body -> the block of the body behind `__except` (RC_SEH=0: off)</summary>
+        public Dict<long, long> sehbr = new();
+        /// <summary>block in front of a `__try` body -> the number of its scope in the table (the mark FUN_ed1N names it; rcread.sehtry takes the filter from it)</summary>
+        public Dict<long, long> sehsi = new();
+        /// <summary>`__try { } __finally { }` (RC_SEH=0: off): instruction index -> marks 1 (the body begins), 0x20+N or 0x30+N (the inline copy of scope N's __finally body begins; 0x30: it is short), 3 (it ends), 4 (an __except body ends)</summary>
+        public Dict<long, Lst<long>> sehmark = new();
+        /// <summary>marks of an empty block made in front of a `__try` body (its block index -> marks)</summary>
+        public Dict<long, Lst<long>> emark = new();
+        /// <summary>several marks on one instruction: the ends (3, 4) before the copy's start (2) before a body's start (1)</summary>
+        void mark(long k, long m) { var L = sehmark.SetDefault(k, () => []); if (!L.Contains(m)) { L.Add(m); var O = L.OrderBy(ord).ToList(); L.Clear(); foreach (var q in O) L.Add(q); } static int ord(long q) => q is 3 or 4 ? 0 : q >= 0x20 ? 1 : 2; }
+        /// <summary>the `__try` constructs are read (RC_SEH=0: not), unless rcread found one it cannot write and reads the function again without them</summary>
+        [ThreadStatic] public static bool SEHOFF;
+        public static bool SEHON => env("RC_SEH") != "0" && !SEHOFF;
+        /// <summary>The compiler leaves the __finally body twice: as the piece of its own that the scope table names, and inline behind the `__try` body on the normal way.
+        /// The inline copy makes the same calls in the same order as the piece: it ends behind the last of them, then behind as many stores as the piece makes after
+        /// its last call.  Not verified in the code (the routine that makes the two copies is not read); probe runs/low/claude/leafold/sj.cpp sj2</summary>
+        void fincopy((long begin, long end, long filter, long target) sc, long si) {
+            if (im.runtime_function(sc.filter) is not { } rf || im.@base + rf.Item1 != sc.filter) return;
+            Fn pf; try { pf = new Fn(sc.filter, rf.Item2 - rf.Item1); } catch (Exception) { return; }
+            long lo = sc.filter, hi = sc.filter + rf.Item2 - rf.Item1;
+            static long key(Ins x) => x.ops.Count == 0 ? -1 : x.ops[0].k == "i" ? x.ops[0].val : x.ops[0].target ?? -1;
+            Lst<long> T = []; long last = -1;
+            foreach (var x in pf.ins)
+                if (x.mn == "call" || x.mn == "jmp" && x.ops.Count > 0 && x.ops[0].k == "i" && (x.ops[0].val < lo || x.ops[0].val >= hi)) { T.Add(key(x)); last = x.idx; }
+            // the piece's stores behind its last call, with their value: a constant, or any other value (review 24: a store behind the construct must not pass for one of the copy, sr4, sr5)
+            var PS = pf.ins.Where(x => x.idx > last && x.mn.StartsWith("mov") && x.ops.Count == 2 && x.ops[0].k == "m" && x.ops[0].@base is not ("rsp" or null)).Select(x => (imm: x.ops[1].k == "i" ? (long?)x.ops[1].val : null, rip: x.ops[0].@base == "rip" ? x.ops[0].target : null)).ToList();
+            long ns = PS.Count;
+            if (!at.TryGet(sc.begin, out long b0) || !at.TryGet(sc.end, out long e)) return;
+            long k = e, m = 0, n = ins.Count;
+            if (T.Count > 0) {
+                for (; k < n; k++) {
+                    var x = ins[k];
+                    if (x.mn is "ret" or "retf") return;
+                    bool cl = x.mn == "call" || x.mn == "jmp" && x.ops.Count > 0 && x.ops[0].k == "i" && (x.ops[0].val < va || x.ops[0].val >= va + size);
+                    if (!cl) continue;
+                    if (key(x) != T[m]) return;
+                    if (x.mn == "jmp") return;                    // the copy ends in a tail jump: the function ends inside it (review 24, sr14); not written
+                    if (++m == T.Count) { k++; break; }
+                }
+                if (m < T.Count) return;
+            }
+            // the stores behind the last call: the copy may lack one the compiler found dead in place (review 24, sr4: `g = n` under `g = 3`), so the copy ends at the first store that
+            // is not the piece's next one (mark 0x30+N: the copy is short, rcread.sehfin must write the piece's own body)
+            bool whole = true;
+            for (int q = 0; q < ns; ) {
+                if (k >= n || ins[k].mn is "ret" or "retf" or "call" || ins[k].mn.StartsWith("j")) { whole = false; break; }
+                if (ins[k].ops.Count == 2 && ins[k].ops[0].k == "m" && ins[k].mn.StartsWith("mov")) {
+                    var (imm, rip) = PS[q];
+                    if ((imm is long iv ? ins[k].ops[1] is not { k: "i" } o || o.val != iv : ins[k].ops[1].k == "i") ||           // the same constant, or both no constant
+                        rip is long rt && ins[k].ops[0].target != rt) { whole = false; break; }                                         // a global: the same one
+                    q++;
+                }
+                k++;
+            }
+            if (!whole) while (k > e && !(ins[k - 1].mn is "call" || ins[k - 1].ops.Count == 2 && ins[k - 1].ops[0].k == "m" && ins[k - 1].mn.StartsWith("mov"))) k--;       // back to the last matched one
+            if (k == e && T.Count == 0 && ns == 0 || k >= n) return;
+            if (k == e) { if (whole) return; mark(b0, 1); mark(e, 0x40 + si); return; }          // nothing of the copy is left in place: one mark for its start and end (0x40+N)
+            mark(b0, 1); mark(e, (whole ? 0x20 : 0x30) + si); mark(k, 3);
+        }
         public rceh.Info? eh;
         /// <summary>frame cells that belong to the compiler</summary>
         public Set<long> wall;
@@ -329,6 +391,12 @@ public static partial class rcfn {
             _conditional();
             at = ins.ToDict(x => x.addr, x => x.idx);
             unwind = im.unwind(va) ?? new();
+            if (unwind.handler_rva is long hr && unwind.lsda_rva is long lr && rcpe.sehhandlers().Has(im.@base + hr))
+                try {
+                    long at = im.@base + lr, nsc = im.read(at, 4).U32(0);
+                    if (nsc is > 0 and < 256) foreach (var i in range(nsc)) { var q = im.read(at + 4 + 16 * i, 16); scopes.Add((im.@base + q.U32(0), im.@base + q.U32(4), q.U32(8) > 1 ? im.@base + q.U32(8) : q.U32(8), q.U32(12) == 0 ? 0 : im.@base + q.U32(12))); }
+                } catch (Exception e) when (e is ValueError or StructError) { scopes = []; }
+            if (SEHON) foreach (var (si, sc) in enumerate(scopes)) if (sc.target == 0 && sc.filter > 1 && si < 16) fincopy(sc, si);
             _switches();
             _blocks();
             _stack();
@@ -443,6 +511,8 @@ public static partial class rcfn {
 
         /// <summary>/GS: the copy of the cookie in the frame and its test in front of a return</summary>
         // rcfn.py:247
+        /// <summary>the frame cell of the security cookie, or null</summary>
+        public long? cookiecell;
         public void _cookie() {
             var ins = this.ins;
             static bool uses(Ins y, string? r) => any(y.ops, o => o.k == "r" && o.reg == r || o.k == "m" && (o.@base == r || o.index == r));
@@ -451,7 +521,7 @@ public static partial class rcfn {
                     string? r = x.ops[0].reg;
                     Lst<Ins> U = new(ins.Cut(k + 1, k + 24).Where(y => uses(y, r)).Take(2));
                     if (U.Count == 2 && U[0].mn == "xor" && U[0].ops[1].k == "r" && U[0].ops[1].reg == "rsp" && U[1].mn == "mov" && incell(U[1], U[1].ops[0]) is long c) {
-                        wall.Add(c);
+                        wall.Add(c); cookiecell = c;
                         foreach (var y in new Lst<Ins> { x } + U) (y.mn, y.ops) = ("nop", []);
                     }
                 } else if (x.mn == "call" && x.ops[0].k == "i" && x.ops[0].val == CHECK) {
@@ -678,6 +748,12 @@ public static partial class rcfn {
                     heads.Add(x.idx + 1);
                 }
             }
+            // `__try`: its body and the body behind `__except` begin blocks of their own
+            if (SEHON)
+                foreach (var sc in scopes.Where(q => q.target != 0))
+                    foreach (long a in new[] { sc.begin, sc.end, sc.target })
+                        if (a != 0 && range(n).FirstOrDefault(q => ins[q].addr == a, -1) is long qa and >= 0) heads.Add(qa);
+            foreach (var qm in sehmark.Keys) heads.Add(qm);
             var leaders = sorted(heads.Where(l => l < n));
             Lst<Block> blocks = [];
             foreach (var (k, s) in enumerate(leaders)) {
@@ -708,6 +784,29 @@ public static partial class rcfn {
                         if (!b.succ.Contains(first[t])) b.succ.Add(first[t]);
                 } else b.term = k.Item1;
             }
+            // `__try` (RC_SEH=0: off): the block in front of the body gets the body behind `__except` as a second way, taken on a marker (FUN_ed1N, N the scope's number; rclow build); the text step makes it __try / __except
+            if (SEHON)
+                // the table names inner scopes before outer ones: the outer mark goes in first, so the inner one stands between it and the body
+                foreach (var (si, sc) in enumerate(scopes).Reverse()) {
+                    if (sc.target == 0 || si > 15) continue;
+                    long bi = range(n).FirstOrDefault(q => ins[q].addr == sc.begin, -1), ti = range(n).FirstOrDefault(q => ins[q].addr == sc.target, -1);
+                    if (bi < 0 || ti < 0 || !first.TryGet(bi, out long bb) || !first.TryGet(ti, out long tb)) continue;
+                    var preds = blocks.Where(q => q.succ.Contains(bb)).ToList();
+                    var p = preds.Count == 1 && preds[0].end == bi && preds[0].term == "fall" && preds[0].succ.Count == 1 ? preds[0] : null;
+                    // the end of a construct in front (a __finally copy's end) must stand before this mark's way: an empty block then too (review 24, sz11)
+                    if (sehmark.TryGet(bi, out var mk0) && mk0.Any(q => q is 3 or 4)) p = null;
+                    if (p is null) {
+                        // the body has more ways in (a jump from an earlier `__try` to its join, or an outer mark in front): an empty block in front of it takes them all
+                        if (preds.Count == 0) continue;
+                        var E = new Block(); (E.idx, E.start, E.end, E.addr, E.term) = (blocks.Count, bi, bi, ins[bi].addr, "fall"); (E.succ, E.pred) = ([bb], []);
+                        foreach (var q in preds) q.succ = new(q.succ.Select(x => x == bb ? E.idx : x));
+                        blocks.Add(E); p = E;
+                        // the ends of constructs in front stand in this block, the starts stay with the body (the lifter writes the marks of a block at its start)
+                        if (sehmark.TryGet(bi, out var mk1) && !emark.Values.Any(v => ReferenceEquals(v, mk1))) { var ends = mk1.Where(q => q is 3 or 4).ToLst(); if (ends.Count > 0 && !emark.Keys.Any(x => blocks[(int)x].start == bi)) { emark[E.idx] = ends; foreach (var q in ends) mk1.Remove(q); } }
+                    }
+                    (p.term, p.succ) = ("jcc", [tb, bb]); sehbr[p.idx] = tb; sehsi[p.idx] = si;
+                    if (sc.end != sc.target && at.TryGet(sc.end, out long ei)) mark(ei, 4);                  // the body ends here, not at the handler (FUN_ed04; rcread.sehtry)
+                }
             // reachable part only (padding and data behind the code are not blocks)
             Set<long> seen = [0]; Lst<long> work = [0];
             while (on(work))
@@ -916,6 +1015,7 @@ public static partial class rcfn {
             Set<long> done = [];
             rsp_lost = [];
             chkstk = new();                                   // instruction index of the stack probe call / sub -> size
+            again:
             while (on(work)) {
                 long bi = work.Pop();
                 if (done.Has(bi)) continue;
@@ -957,6 +1057,15 @@ public static partial class rcfn {
                         work.Add(s);
                     }
             }
+            // the body behind `__except` runs in the same frame as the `__try` body: its stack offset is that of the body's first instruction
+            bool more = false;
+            foreach (var sc in scopes) {
+                if (sc.target == 0) continue;
+                long tk = range(ins.Count).FirstOrDefault(k => ins[k].addr == sc.target, -1), bk = range(ins.Count).FirstOrDefault(k => ins[k].addr == sc.begin, -1);
+                if (tk < 0 || bk < 0 || !first.TryGet(tk, out long tb) || done.Has(tb) || !bl.Has(tb) || !off.TryGet(bk, out var ob) || ob is null) continue;
+                entry[tb] = ob; work.Add(tb); more = true;
+            }
+            if (more) goto again;
             rsp = off;
             Lst<long> vals = new(off.Values.Where(v => v is not null).Select(v => v!.Value));
             frame = on(vals) ? -min(vals) : 0;
@@ -986,5 +1095,6 @@ public static partial class rcfn {
         var u = f.im.unwind(f.va);
         print(F("frame %x prolog_end %x unwind %s", f.frame, f.prolog_end, u is null ? "{}" : F("{'flags': %d, 'prolog': %d, 'codes': %d, 'frame_reg': %d, 'handler_rva': %s, 'begin': %d, 'end': %d, 'lsda_rva': %s}",
             u.flags, u.prolog, u.codes, u.frame_reg, u.handler_rva, u.begin, u.end, u.lsda_rva)));
+        if (f.scopes.Count > 0) print("scopes " + string.Join(" ", f.scopes.Select(q => F("%x-%x filter %x target %x", q.begin, q.end, q.filter, q.target))));
     }
 }
