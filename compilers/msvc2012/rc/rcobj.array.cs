@@ -62,6 +62,7 @@ public static partial class rcobj {
 
     /// <summary>the names of folded() replaced by the helpers again</summary>
     static string unfolded(string text, Dict<string, (string f, string rest)> back) {
+        text = arrays(text, back);
         foreach (var (w, b) in back.Items) {
             text = re.compile($@"(?m)^extern .*\bFUN_{w}\(.*\n").sub("", text); var rx = re.compile($@"\bFUN_{w}\(");
             while (rx.search(text) is { } m) { long z = rcalt.match(text, m.end() - 1); text = text.Cut(null, m.start()) + $"FUN_{b.f}({text.Cut(m.end(), z)}, {b.rest})" + text.Cut(z + 1); }

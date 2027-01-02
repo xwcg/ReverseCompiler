@@ -247,8 +247,9 @@ public static partial class rccmp {
     // rccmp.py:236
     public static long? _sym_addr(rccoff.Sym sym) {
         M? m;
-        if (sym.name.Cut(0, 2) == "??" && _ROLE.TryGet(sym.name.Cut(2, 3), out var role)) {                              // a class of rcobj: .._FUN_<constructor>_D<destructor>_X<delete>
-            m = role.search(sym.name.Split('@')[0]);
+        string nm = sym.name.StartsWith("__imp_??") ? sym.name.Cut(6) : sym.name;                                         // an imported destructor: the address is that of its slot
+        if (nm.Cut(0, 2) == "??" && _ROLE.TryGet(nm.Cut(2, 3), out var role)) {                              // a class of rcobj: .._FUN_<constructor>_D<destructor>_X<delete>
+            m = role.search(nm.Split('@')[0]);
             if (m is not null) return int64(m.g(1), 16);
         }
         m = _ADDR.search(sym.name);

@@ -51,7 +51,7 @@ Made by `bin/rc modlist` from the first sentence of each file. The full descript
 | Module | Purpose |
 |---|---|
 | `rceh` | the C++ exception tables of the game's functions (FuncInfo of __CxxFrameHandler3): states, what unwinding a state does (funclet: destructor of a frame object, delete of a new block, inlined body), and where the states hold in the code |
-| `rcobj` | the reader's flat text written with the objects the compiler's exception tables name |
+| `rcobj` | the reader's flat text written with the objects the compiler's exception tables name; `rcobj.declared.cs`: imported destructors and arrays as the source declares them (102.44) |
 | `rcscope` | local objects, temporaries and results whose destructor the inliner has put into the main path (part of rcobj.Raise) |
 | `rcdtor` | the expansion of a destructor taken out of the main path |
 | `rcjoin` | one call the compiler made of two |
