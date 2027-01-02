@@ -32,12 +32,20 @@ public static partial class rcsig {
         } catch (Exception e) when (e is rcfn.Unsupported or ValueError or KeyError or IndexError) { return null; }
     }
 
+    /// <summary>a function with `...` stores the registers of its open parameters to their home cells in front of everything else (MdmGenProlog 10092c80; r_j..r9 in the bytes), whatever it was handed: only the
+    /// fixed parameters are known to be read.  A caller that leaves r8 and r9 alone in front of it hands on nothing, or its own third and fourth parameter; the bytes of the call are the same (live_in with
+    /// `handing`).  RC_VARLIVE=0: always handed on</summary>
+    static readonly bool VARLIVE = env("RC_VARLIVE") != "0";
+    static long? fixedof(long va) => rcdec.variadic().TryGet(va, out long n) ? n : null;
+
     /// <summary>(set of argument registers read before written, number of stack parameters read, complete) for the code at
-    /// va. complete is False when an indirect jump / call hides further reads.</summary>
+    /// va. complete is False when an indirect jump / call hides further reads.  handing: see VARLIVE</summary>
     // rcsig.py:31
-    public static (Set<string>, long, bool) live_in(long va, long depth = 0) {
+    public static (Set<string>, long, bool) live_in(long va, long depth = 0, bool handing = false) {
         if (_LIVE.Count == 0 && rcpe.EXT is not null) rcext.seed_live(_LIVE);
-        if (_LIVE.TryGet((va, depth), out var known)) return known;                                                    // the depth cuts the way into further calls, so it is part of the question
+        if (!VARLIVE) handing = true;
+        var question = (va, handing ? ~depth : depth);
+        if (_LIVE.TryGet(question, out var known)) return known;                                                    // the depth cuts the way into further calls, so it is part of the question
         var im = rcpe.image();
         Set<string> reads = new(); long nstack = 0; bool complete = true;
         Dict<long, Set<string>> seen = new();                  // address: the argument registers written on every way that led there so far
@@ -114,7 +122,8 @@ public static partial class rcsig {
                     // what a callee reads counts only in front of the first call: behind a call the registers a later callee reads may be kept across a known callee, but the scan of
                     // that later callee is not exact enough to name parameters of this function (c891: a function of 1,107 bytes got two made-up parameters); "@call" marks the way
                     if (on(ops) && ops[0].type == capstone.X86_OP_IMM && depth < 2) {
-                        var (cr, _, _) = live_in(ops[0].imm, depth + 1);
+                        var (cr, _, _) = live_in(ops[0].imm, depth + 1, handing);
+                        if (!handing && fixedof(ops[0].imm) is long fix) cr = new(cr.Where(r => rcfn.ARG_G.Cut(0, fix).Contains(r)));
                         if (!written.Has("@call")) reads.Update(new Lst<string>(cr.Where(r => !written.Has(r))));
                     } else if (on(ops) && ops[0].type == capstone.X86_OP_IMM) complete = false;
                     else complete = false;                                                                             // an indirect call may take any register still unwritten
@@ -129,6 +138,7 @@ public static partial class rcsig {
                     if (on(ops) && ops[0].type == capstone.X86_OP_IMM) {
                         // a tail call (the frame is gone) or a jump inside the function: follow it either way.  Behind a call, the code of another function counts as a callee's (above)
                         if (written.Has("@call") && (ops[0].imm < va || rctruth.size_of(Fmt.F("0x%x", va)) is not long fsz || ops[0].imm >= va + fsz)) written.Update(_ARGS);
+                        if (!handing && ops[0].imm != va && fixedof(ops[0].imm) is long fix) { reads.Update(new Lst<string>(rcfn.ARG_G.Cut(0, fix).Where(r => !written.Has(r)))); break; }
                         addr = ops[0].imm;
                         continue;
                     }
@@ -162,8 +172,8 @@ public static partial class rcsig {
             }
         }
         if (budget <= 0) complete = false;
-        _LIVE[(va, depth)] = (reads, nstack, complete);
-        return _LIVE[(va, depth)];
+        _LIVE[question] = (reads, nstack, complete);
+        return _LIVE[question];
     }
 
     /// <summary>the signature of the import a call or jump goes to, through its slot or the linker's jump to it; null: no import, or its name tells nothing</summary>

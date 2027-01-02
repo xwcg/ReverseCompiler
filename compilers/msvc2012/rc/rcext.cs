@@ -528,7 +528,7 @@ public static partial class rcext {
             Lst<string> ks = new(rcsig.from_pdb(new([("params", Val.Of(new Lst<Val>(q.List("params").Where(p => p != "void")))), ("hidden", q["hidden"])]),
                 !q["cls"].IsNone && !on(q["static"])).Select(k => k.Item1));
             foreach (var d in range(3))
-                L[(a, d)] = (new(enumerate(ks.Cut(null, 4)).Select(k => (k.x == "r" ? rcfn.ARG_G : rcfn.ARG_X)[k.i])), max(0, ks.Count - 4), true);
+                L[(a, d)] = L[(a, ~d)] = (new(enumerate(ks.Cut(null, 4)).Select(k => (k.x == "r" ? rcfn.ARG_G : rcfn.ARG_X)[k.i])), max(0, ks.Count - 4), true);
         }
     }
 

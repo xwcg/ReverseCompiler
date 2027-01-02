@@ -1684,6 +1684,8 @@ public static partial class rclow {
                 var X = c.a.Cut(@base);
                 long sure = 0, poss = 0;
                 long hole = 0;
+                // loaded for a callee that may hand it on to a variadic one (rcsig.live_in): an argument, whatever else reads it
+                var onward = onwards.Get(c.call.k) ?? new();
                 foreach (var (j, n0) in enumerate(X)) {
                     var n = n0!;
                     long i = c.call.ts.Count + j;
@@ -1699,7 +1701,7 @@ public static partial class rclow {
                         if (d.entry is not null) continue;
                         var q = rd.Get(d.id) ?? []; var e = d.st!.e!;
                         while (e.op == "cv") e = e.a[0]!;
-                        if (scanned.Has(c.call.k) ? !Py.on(q) && i < 4 && filled(d.st!.k, rcfn.ARG_G[i]) : !Py.on(q) || e.op == "m" && q.Count == 1 && q[0].kind == "def" && tests(q[0].e!)) {
+                        if (i < 4 && onward.Contains(rcfn.ARG_G[i]) || (scanned.Has(c.call.k) ? !Py.on(q) && i < 4 && filled(d.st!.k, rcfn.ARG_G[i]) : !Py.on(q) || e.op == "m" && q.Count == 1 && q[0].kind == "def" && tests(q[0].e!))) {
                             sure = j + 1;
                             need = max(need, hole);
                         }
