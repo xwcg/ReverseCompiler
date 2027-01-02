@@ -1188,13 +1188,13 @@ public static partial class rcdec {
             if (!sk.Has("params")) {
                 // no debug record: the argument registers and stack slots the code reads before it writes them,
                 // those it hands on untouched to the functions it calls or jumps to included
-                var (reads, nstack, _) = rcsig.live_in(va);
+                var (reads, nstack, _) = live_in(va);
                 foreach (var k in rcsig.kinds_from_live(reads, nstack)) ps.Add([k == "x" ? "x" : "r", new Tup("?"), Val.None]);
             } else {
                 // a debug record that lists fewer parameters than the code reads (a record of another build): an
                 // argument register the code reads before it writes it is a parameter all the same. Without it the
                 // value counts as undefined, and every call that hands it on loses that argument and the ones behind
-                var (reads, nstack, _) = rcsig.live_in(va);
+                var (reads, nstack, _) = live_in(va);
                 Lst<string> kinds = new(rcsig.kinds_from_live(reads, nstack).Where(k => k != "s"));
                 if (kinds.Count > ps.Count) {
                     notes.Add(Fmt.F("the code reads %d register parameters, the debug record lists %d", kinds.Count, ps.Count));
@@ -1217,6 +1217,14 @@ public static partial class rcdec {
             for (long j = k + 1; j < min(fn.ins.Count, k + 9) && fn.ins[(int)j].mn != "call"; j++) if (fn.ins[(int)j].mn == "cmovo") return true;
             return false;
         }
+
+        /// <summary>parameters as `rcsig.live_in` reads them, with option fwd = 1 those that are only handed on to a variadic callee as well; fwds: did it make a difference?</summary>
+        (Set<string>, long, bool) live_in(long f) {
+            var none = rcsig.live_in(f); var all = rcsig.live_in(f, 0, true);
+            if (!fwds && none.Item1 != all.Item1) fwds = true;
+            return opt.Get("fwd") == "1" ? all : none;
+        }
+        public bool fwds;
 
         // rcdec.py:1171
         public bool is_undef(V v) {
@@ -1275,7 +1283,7 @@ public static partial class rcdec {
                 (sn, bool var) = @fixed(sn);
                 return new Sig { args = rcsig.from_pdb(sn, own), ret = ret, src = "name", var = var, pt = devcalls.pointees(sn, own) };
             }
-            var (reads, nstack, complete) = rcsig.live_in(tgt);
+            var (reads, nstack, complete) = live_in(tgt);
             Lst<(string, Tup)> kinds = new(rcsig.kinds_from_live(reads, nstack).Select(k => (k, new Tup("?"))));
             if (variadic().Has(tgt)) {
                 long n = variadic()[tgt];

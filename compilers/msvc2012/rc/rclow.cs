@@ -571,6 +571,8 @@ public static partial class rclow {
         public Set<long> loose = null!;  // rclow.py:1055
         /// <summary>calls of a function whose whole body was read for its parameters: it can still have one it never reads, which shows only in a register the caller fills for nobody else (option ign: "0" off)</summary>
         public Set<long> scanned = [];
+        /// <summary>call -> the registers its target may hand on to a variadic callee (rcsig.live_in)</summary>
+        readonly Dict<long, Set<string>> onwards = new();
         public Dict<long, rcdec.Sig?> sigs = null!;  // rclow.py:1055
         public long outs;  // rclow.py:1280
         public long under;  // rclow.py:1401
@@ -623,6 +625,7 @@ public static partial class rclow {
             return T;
         }
 
+        static readonly string FWD = env("RC_FWD") ?? "";
         // rclow.py:514
         public Lift(string addr, Obj? opts = null, rcdec.Dec? dec = null) => init(addr, opts, dec);
         void init(string addr, Obj? opts, rcdec.Dec? dec) {
@@ -634,7 +637,8 @@ public static partial class rclow {
             va = int64(addr, 16);
             this.addr = addr;
             if (dec is not null && dec.fn.unrolls != 0 && (dec.opt.Get("unr") == "0") != (this.opts.Get("unr") == "0")) dec = null;
-            this.dec = dec ?? new rcdec.Dec(addr, new Obj { ["join"] = 1, ["xleft"] = this.opts.Get("xleft", ""), ["unr"] = this.opts.Get("unr", ""), ["xkeep"] = this.opts.Get("xkeep", env("RC_XKEEP") ?? "1"), ["slotv"] = this.opts.Get("slotv", env("RC_SLOTV") ?? "1") });
+            if (dec is not null && (dec.opt.Get("fwd") == "1") != (this.opts.Get("fwd", FWD) == "1")) dec = null;
+            this.dec = dec ?? new rcdec.Dec(addr, new Obj { ["join"] = 1, ["fwd"] = this.opts.Get("fwd", FWD), ["xleft"] = this.opts.Get("xleft", ""), ["unr"] = this.opts.Get("unr", ""), ["xkeep"] = this.opts.Get("xkeep", env("RC_XKEEP") ?? "1"), ["slotv"] = this.opts.Get("slotv", env("RC_SLOTV") ?? "1") });
             fn = this.dec.fn;
             if (fn.eh is not null && !this.opts.Has("esc")) {                         // an object the cleanup code destroys has an address
                 var A = set(rceh.cells(va).Item2.Where(o => o < 0));
@@ -1423,7 +1427,7 @@ public static partial class rclow {
                 Lst<(Val, (long, long))> L = [];
                 var (x, k) = (c.call, c.ins!.Value);
                 if (cutoff.Has(k)) continue;
-                sigs[k] = x.sig;
+                sigs[k] = x.sig; if (x.target is long to && rcsig.live_in(to) is var (few, _, _) && rcsig.live_in(to, 0, true).Item1 - few is { Count: > 0 } more) onwards[k] = more;
                 if (x.sig is null || x.sig.src == "live-") loose.Add(k);
                 else if (x.sig.src == "live" && opts.Get("ign") != "0") scanned.Add(k);
                 var rsp = x.rsp;

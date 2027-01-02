@@ -2560,6 +2560,7 @@ public static partial class rclow {
         if (L.aparts > 0) A["apart"] = L.spans.Count > 0 ? ["", "0", "1"] : ["", "1"];      // one variable set anew, or an object of its own in every scope
         if (L.byref.Count > 0) A["aref"] = ["", "0"];         // a relation kept for its test: the variable's address was taken, or it had a second reader (twice)
         if (L.udtax.Count > 0) A["slot"] = L.udtax;           // the pointer handed back: an object returned by value?
+        if (L.dec.fwds) A["fwd"] = ["", "1"];                 // registers that reach a variadic callee untouched: own parameters handed on?
         if (L.dec.xlefts != 0) A["xleft"] = ["", "1", "0"];   // floats that lie in argument registers with a reader of their own
         if (L.splits != 0 || L.splits2 != 0)                  // a value computed on both sides of a conditional move
             A["split"] = [.. new Lst<string> { "" }, .. new Lst<string> { "1" } * (L.splits > 0 ? 1 : 0), .. new Lst<string> { "2" } * (L.splits2 > 0 ? 1 : 0)];
