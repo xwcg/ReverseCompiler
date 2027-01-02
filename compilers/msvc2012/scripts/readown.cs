@@ -57,6 +57,7 @@ public static class readown {
             print("   " + " | ".Join(rccmp.game(int64(r.a, 16), r.size).Select(i => str(i))));
             string t = b is not null && b.Has("text") ? b.Str("text") : r.t;
             if (t.Contains("rt_fn(")) print(t.Cut(t.RIndex("\n", 0, t.Index("rt_fn(")) + 1));
+            if (show == "2" && b is null) print("-- compiled (objects):\n" + rcname.expand(rcobj.raised(r.t, int64(r.a, 16))));       // the text rcbatch compiles: with the objects of the exception tables
             foreach (var d in r.x?.diff ?? []) print(F("   %s | %s | %s", d.tag, g(d.G), g(d.O)));
         }
         print(F("%d functions, first text exact %d", R.Count, R.Count(r => r.rows == 0)), whole is null ? "" : F("whole reader %d", R.Count(r => r.rows == 0 || B.Get(r.a)?.Get("rows") == 0)));

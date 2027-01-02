@@ -231,6 +231,7 @@ public static partial class rcobj {
             unused();
             if (rcdtor.on("still") && !STILL_OFF) { ghosts = false; haunt(tree); }
             if (rcdtor.on("argwall")) argwall(tree, string.Join("\n", B));
+            taken = new(re.findall(@"&([av]\d+)\b", string.Join("\n", B)).Select(x => (string)x));
             sig = null;
             used = new();
             (@void, quiet) = (false, false);
@@ -289,6 +290,24 @@ public static partial class rcobj {
         /// <summary>the second try, without the rule</summary>
         [ThreadStatic] internal static bool STILL_OFF;
 
+        static readonly Rx RETIN = re.compile(@"^return ([^;]+);$");
+        /// <summary>(statements that go into the object's scope, what stays behind it): `return E;` right behind the scope, in a function that saves a register no instruction uses
+        /// (head mark rcread.EMPTYSAVE).  The source computed E before the destructor, so E was alive across its call and got a callee-saved register; LateGlobalOptimize 1007bac0 then
+        /// rewrote the one copy into the result as `lea` at the copy (PpSsaRewriteByLea 100e7fc0, PpSsaMoveUseUp 100763a0; ch19a 19a.28, 19a.29) and took the first one out, behind the
+        /// frame that had already saved the register (dop2_CodegenUpdate 10092120 runs in front of dop2_CodegenFinish 10091c90).  Seen in the running compiler: `D a(n); g1(n); return n + 1;`
+        /// has `ebx <- lea[edi+1]` in front of the destructor at NColor:leave and LateGlobalOptimize:enter, `eax <- lea[edi+1]` behind it at LateGlobalOptimize:leave.  Option RCOBJ_retin</summary>
+        // probes: runs/low/claude/leafold/ehc.cpp ehc2, runs/low/prs3/ret/inner.cpp; rc_passes 102.40
+        (Lst<Nd>, Lst<Nd>) retin(Lst<Nd> after) {
+            if (!rcdtor.on("retin") || !head.Contains(rcread.EMPTYSAVE) || after.Count != 1 || !after[0].line || RETIN.match(after[0].h) is not { } m || !pure(m.g(1))) return ([], after);
+            return ([after[0]], []);
+        }
+        /// <summary>variables whose address the text takes (`&v`): memory, see pure</summary>
+        Set<string> taken = new();
+        static readonly Rx IMPURE = re.compile(@"\*\(|\bDAT_|->|\[|\w\(|[/%]|&[av]\d"), VARNAME = re.compile(@"\b[av]\d+\b");
+        /// <summary>an expression that may be computed on either side of a destructor: it reads no memory (no load, no global, no variable that lies in the frame or whose address is taken),
+        /// calls nothing (no function, intrinsic, virtual or indirect call), and cannot fault (no division).  Moved in front of the destructor anything else can change its meaning (review 26:
+        /// `return G;`, `return *q;`, `return fp(n);` behind the scope of an object whose destructor stores G, increments *q or has calls)</summary>
+        public bool pure(string e) => IMPURE.search(e) is null && VARNAME.findall(e).All(v => !frame.Has((string)v) && !taken.Contains((string)v));
         static readonly Rx ADDRVAR = re.compile(@"^(v\d+) = \(s8\)\w+ [+-] \d+i64;$");
         /// <summary>an address calculated in front of the call that reads it once, and another address as an argument further right (`q = a + 24; f(q, b + 48)`, kept apart by rclow `sooner`).
         /// GoptSingleUseCopyProp 1010c770 puts q back into the call, where it is calculated last, unless a mark of kind 0x14 stands further down in the same block (1010caf9, 1010d0a1).  The end of an exception
@@ -999,7 +1018,8 @@ public static partial class rcobj {
             if (any(L.Cut(null, b) + after, x => re.search($@"\b{v}\b", flat([x])) is not null)) throw new Fail("object used outside of its scope");
             used.Update(decl.Where(z => re.search($@"\b{v}(?:\[\d+\])?;$", z) is not null));
             var made = new Nd(F("%s%s %s%s;", al(v), c, v, args.Count > 0 ? "(" + ", ".Join(args) + ")" : ""));
-            return (b, new Lst<Nd> { new("{", new Lst<Nd> { made } + write(body), null, "}") } + after);
+            var (inret, rest) = retin(after);                  // `return E;` inside the scope (rc_passes 102.40)
+            return (b, new Lst<Nd> { new("{", new Lst<Nd> { made } + write(body) + inret, null, "}") } + rest);
         }
 
         // rcobj.py:673
@@ -1415,13 +1435,15 @@ public static partial class rcobj {
     }
 
     static readonly Rx INSIDE = re.compile(@"\((?:x\d+_)?FUN_e[0-9a-f]{3}\((?:[^()]|\([^()]*\))*\), ");
+    /// <summary>a mark in the middle or at the end of a comma list (the lifter puts a loop condition's statements into one: ct.cpp ct5, ct11)</summary>
+    static readonly Rx MIDDLE = re.compile(@", (?:x\d+_)?FUN_e[0-9a-f]{3}\((?:[^()]|\([^()]*\))*\)(?=[,)])");
     /// <summary>the text without marks</summary>
     // rcobj.py:969
     public static string flat(string text) {
         Lst<string> @out = [];
         foreach (string x in text.SplitBy("\n")) {
             if (MARKS.Is(x.Strip())) continue;
-            @out.Add(INSIDE.sub("(", x));
+            @out.Add(MIDDLE.sub("", INSIDE.sub("(", x)));
         }
         return "\n".Join(@out);
     }
@@ -1461,6 +1483,7 @@ public static partial class rcobj {
             return r;
         }
         catch (Fail e) {
+            if (env("RCOBJ_SAY") == "1") print("raised: no objects: " + e.Message);
             WHY[va] = e.Message; var f1 = e; var w1 = w;
             for (int go = 0; go < 6 && f1.name is not null && rcdtor.on("reread") && reread(w1, f1.name) is { } w3; go++) {
                 w1 = w3;
@@ -1483,6 +1506,7 @@ public static partial class rcobj {
         }
         catch (Exception e) when (e is not SystemExit) {      // the flat text is always there
             if (on(env("RCOBJ_stop"))) throw;
+            if (env("RCOBJ_SAY") == "1") print("raised: error: " + errname(e) + " " + e.Message.Cut(null, 160));
             WHY[va] = F("error: %s %s", errname(e), e.Message.Cut(null, 60));
         }
         string? why = WHY[va];

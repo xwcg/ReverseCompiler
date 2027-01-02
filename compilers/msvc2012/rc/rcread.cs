@@ -988,6 +988,15 @@ public static partial class rcread {
     /// <summary>a statement that leaves no code, but every value assigned in front of it in the same block stays in its variable, also when it is read once: what an assertion of the source is in the game's build, `__assume(condition)`.
     /// GoptSingleUseCopyProp 1010c770 refuses all pending definitions of a block at a tuple of kind 0x14 (here 0x58d; 1010caf9, 1010d0a1: let through are only 0x58f and 0x577 with bit 0 of +0x3c).
     /// GoptRemoveAssumes 10155fc0 takes the tuple away at the end of GlobalOptimize 1009c270 (rc_passes 67)</summary>
+    /// <summary>head mark for rcobj: a callee-saved register the prologue saves and no instruction uses (rckeep.empty).  The frame and its saves are fixed by dop2_CodegenUpdate 10092120
+    /// (MdmCalculateFrameInfo 1006c4c0, MdmInsertEntryExit 100922a0) in front of LateGlobalOptimize 1007bac0 (dop2_CodegenFinish 10091c90), so a value the late pass took out leaves its save behind</summary>
+    public const string EMPTYSAVE = "// empty save";
+    /// <summary>t with the line mark in front of the function's own signature (once)</summary>
+    public static string headmark(string t, string mark) {
+        if (t.Contains("\n" + mark + "\n")) return t;
+        var m = re.search(@"(?m)^extern ""C"" [^\n]*\brt_fn\([^\n]*\)\n\{", t);
+        return m is null ? t : t.Insert((int)m.start(), mark + "\n");
+    }
     public const string WALL = "__assume(1);";
     public static readonly bool WALLS = env("RC_WALL", "1") != "0";
 
@@ -1987,6 +1996,7 @@ public static partial class rcread {
         if (re.search(@"FUN_ed1[0-9a-f]\(\)", t) is not null) t = sehtry(t, sehfilters(L.fn, O));        // `__try` (RC_SEH=0: off): the marker branch becomes __try / __except
         if (t.Contains("FUN_ed01()")) t = sehfin(t, L.fn, O);                                                          // `__try` (RC_SEH=0: off): the marks become __try / __finally
         if (L.seh.Count > 0 && t.Contains("__try {")) t = sehmerge(t, L.seh);                                // `__try` locals: one variable with the registers that copy into them
+        if (L.fn.eh is not null && rcdtor.on("retin") && on(rckeep.empty(L.fn))) t = headmark(t, EMPTYSAVE);          // for the printer (rcobj): a register saved and never used (rc_passes 102.40)
         if (O.Get("lkr") != "0" && L.opts.Get("lk") != "0") { var s1 = new Src(t); var s2 = rcalt.likeread(s1); if (!ReferenceEquals(s1, s2)) t = s2.text(); }      // an element read again where the bytes keep a sum of its multiples apart (row 08)
         if (p.Get("ended") != "0" && any(L.fn.blocks, b => b.term == "tail") && TAKEN.Has(t)) t = ended(new Src(t), p.Get("inner") != "0", O.Get("ends1") != "0").text();
         if (p.Get("fork") != "0" && env("RCOBJ_fork") != "0" && !t.Contains("__try {")) {          // its rewrite of the blocks does not know `__try` (review 24, sr14: braces lost)

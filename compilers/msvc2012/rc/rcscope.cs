@@ -897,13 +897,46 @@ public static partial class rcobj {
                     if (f is null && dead(@out)) return @out;
                     if (f is null) throw new Fail("way out without the destructor");
                     @void |= f.@void;
+                    if (f.rest.Any(x => !(x.line && (plainset(x.h) || !falls([x]))))) effrest = true;       // see closed
                     return @out + sc_put(v, f) + ways(f.rest, k, B, v, now, later, s);
                 }
-                if (n.block) n = new Nd(n.h, ways(n.b!, k, B, v, now, later, s), n.e is null ? null : ways(n.e, k, B, v, now, later, s), n.z!);
+                if (n.block) {
+                    var (nb, ne) = facts(n.h, now);
+                    n = new Nd(n.h, ways(n.b!, k, B, v, nb, later, s), n.e is null ? null : ways(n.e, k, B, v, ne, later, s), n.z!);
+                }
                 else if (n is Region r) n = new Region(r.k, r.at) { anew = r.anew, L = ways(r.L, k, B, v, now, later, s) };
                 @out.Add(n);
             }
             return @out;
+        }
+
+        /// <summary>does every way through L leave the object's region k (a way out of k) or end the function there?  Then nothing falls out of the scope with the object alive, and no copy of
+        /// the destructor has to stand behind it: `{ D b(n); if (n) return g3(n); g1(n); }`, whose way that falls out has b's destructor at the end of its own arm, in front of the tail shared
+        /// with the return (the ways out of both arms end in one block: FgCppDestructorMerge 10166760, row 03 exceptions).  Option RCOBJ_closed</summary>
+        // probes: runs/low/claude/leafold/ejc.cpp ejc2, ejc5; rc_passes 102.41
+        /// <summary>set by ways: a way out keeps more than plain register assignments behind the destructor's copy.  closed would print them inside the scope, in front of the destructor
+        /// (review 26: `{ D b(n+1); if (n) return g3(n); g1(2); } g1(3);` got g1(3) in front of ~b)</summary>
+        bool effrest;
+        /// <summary>`v = E;` with v a register variable and E pure</summary>
+        bool plainset(string h) => re.match(@"^([av]\d+) = (.+);$", h) is { } m && !frame.Has(m.g(1)) && !taken.Contains(m.g(1)) && pure(m.g(2));
+        bool closed(Lst<Nd> L, long k) {
+            foreach (var n in L) if (n is Out o && o.k == k) return true;
+            if (L.Count == 0) return false;
+            var x = L[-1];
+            if (x is Region r) return closed(r.L, k);
+            if (x.block) return x.e is not null && closed(x.b!, k) && closed(x.e, k);
+            return x.line && !falls([x]);
+        }
+
+        static readonly Rx EQFACT = re.compile(@"^if \((\w+) (==|!=) (-?\d+)(?:i64)?\) \{$");
+        /// <summary>the members' last values in the two arms of `if (x == c)` / `if (x != c)`: where the test says x == c, a member that holds x holds c.  The optimizer puts the constant in x's
+        /// place there (GoptDetermineCondition 100a3fc0 with the artificial assignments of GdfInsertArtificialAssigns 10060140; row 10 facts), in the expanded destructor as well: `if (n) return
+        /// g3(n); g1(n);` inside the scope of `D b(n)` has `f1(0)` for b's destructor on the way that falls out.  Option RCOBJ_facts</summary>
+        // probes: runs/low/claude/leafold/ejc.cpp ejc2, ejc5; rc_passes 102.41
+        static (Dict<long, string>, Dict<long, string>) facts(string h, Dict<long, string> now) {
+            if (!rcdtor.on("facts") || EQFACT.match(h) is not { } m || !now.Values.Contains(m.g(1))) return (now, now);
+            var c = now.Copy(); foreach (var (o, x) in now.Items) if (x == m.g(1)) c[o] = m.g(3);
+            return m.g(2) == "==" ? (c, now) : (now, c);
         }
 
         /// <summary>the object of the region L[i]: (name, index of its first statement, how, data, statements of its scope, statements behind)</summary>
@@ -956,8 +989,9 @@ public static partial class rcobj {
             var (b, how, data) = built(L, i, v);
             var front = how == "early" ? L.Cut(b, i) : how == "body" ? ((Tup)data)[1].As<Lst<Nd>>()! : [];
             var after = L.Cut(i + 1);
+            effrest = false;
             var body = front + ways(r.L, r.k, B, v, last(v, L.Cut(b, i)), flat(after) + "\n" + later, s);
-            if (falls(body)) {
+            if (falls(body) && !(rcdtor.on("closed") && !effrest && closed(r.L, r.k))) {
                 var q = halves.Has(r.k) ? halves[r.k].Item2 : [];
                 var f = copy(B, s, next is not null ? next.L : after, v, last(v, L.Cut(b, i) + q + r.L), later);
                 if (f is not null) {
@@ -1006,7 +1040,8 @@ public static partial class rcobj {
                 drop(w);
                 return (b, temporary(write(body, z), w, e, z) + after);
             }
-            return (b, new Lst<Nd> { new Nd("{", new Lst<Nd> { dec } + write(inside(body, v), z), null, "}") } + after);
+            var (inret, rest) = retin(after);                  // `return E;` inside the scope (rc_passes 102.40)
+            return (b, new Lst<Nd> { new Nd("{", new Lst<Nd> { dec } + write(inside(body, v), z) + inret, null, "}") } + rest);
         }
 
         /// <summary>the statements of a temporary's life as one full expression; w = its address</summary>
