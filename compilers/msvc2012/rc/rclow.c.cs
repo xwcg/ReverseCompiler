@@ -190,6 +190,7 @@ public static partial class rclow {
                         continue;
                     }
                     if (handed(s, q, n)) { hands += 1; continue; }
+                    if (sooner(i, p - 1, j.Value, n)) { soonset.Add(s.dw); continue; }
                     if (latecall(s, q, n)) continue;
                     if (twob.Has(s.dw) || unfolded(s, q, n) || aliased(s, q) || twicein(s.e!, q, n) || joinsterms(s, q, n)) continue;
                     if (walled(i, p - 1, j.Value, n)) {
@@ -236,6 +237,22 @@ public static partial class rclow {
             var c = q.nodes().FirstOrDefault(z => z.op == "call" && z.a.Any(b => ReferenceEquals(b, n))); return c is not null && !(q.kind == "eff" && ReferenceEquals(q.e, c));
         }
         static readonly bool HANDED = env("RC_ARGV") != "0";
+        /// <summary>the address of an argument calculated in front of that of an argument further right, in a function with exception states: nothing is scheduled there, and a call calculates its arguments from the last to
+        /// the first, so the address was a variable set in front of the call (`q = this + 128; f(q, p + 128)`).  Written into the call the two stand the other way round.  Option soon, "0": off; RC_SOON=0</summary>
+        bool sooner(long i, long p, long j, N n) {
+            if (!SOON || fn.eh is null || opts.Get("soon") == "0") return false;
+            var S = B[i].S; var (s, q) = (S[p], S[j]);
+            static bool address(N? e) => (e is { op: "ea", mem: { va: null or 0, so: null, s: 0 } } y && y.mem.d != 0 && y.a[0] is not null || e is { op: "b", T: { n: 8 } } x && (x.i == ADD || x.i == SUB) && x.a[1]!.op == "c")
+                && !e!.walk().Any(z => z.op is "m" or "call");
+            if (!address(s.e)) return false;
+            if (soonset.Has(s.dw)) return true;                 // seen in an earlier round: the argument further right is in the call by now
+            var c = q.nodes().FirstOrDefault(z => z.op == "call" && z.a.Any(b => ReferenceEquals(b, n))); if (c is null) return false;
+            long at = next(range(c.a.Count).Where(k => ReferenceEquals(c.a[k], n)));
+            return any(S.Cut(p + 1, j), x => x.kind == "def" && address(x.e) && useof(x.dw) is { Count: 1 } U && ReferenceEquals(U[0].Item3, q) && any(range(at + 1, c.a.Count), k => ReferenceEquals(c.a[k], U[0].Item4)));
+        }
+        static readonly bool SOON = env("RC_SOON") != "0";
+        /// <summary>the addresses that stay variables (`sooner`)</summary>
+        readonly Set<long> soonset = [];
         /// <summary>how many arguments stayed variables (`handed`)</summary>
         public long hands;
         /// <summary>two shifts by constants the optimizer would have joined to a mask, with ONE reader of the inner one and a change of the exception state behind them: GoptSingleUseCopyProp 1010c770
